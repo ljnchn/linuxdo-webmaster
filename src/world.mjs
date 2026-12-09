@@ -1,6 +1,6 @@
 /* Original pixel characters plus commissioned original environment. Rendering never changes rules. */
 import {CHARACTER_ATTENTION_KINDS,BUILDING_UNLOCKS} from './engine.mjs';
-import {communityProgress,RESIDENTS,RESIDENT_PLACES,isMentor,lifeOf,buildingMastery} from './community-life.mjs';
+import {communityProgress,RESIDENTS,isMentor,lifeOf,buildingMastery} from './community-life.mjs';
 export const WORLD_WIDTH=2823, WORLD_HEIGHT=941;
 export const ACTIVITY_PLACES=Object.freeze({benefits:1850,resources:2410});
 // The original street retains its coordinates; sharing houses extend it to the right.
@@ -31,6 +31,7 @@ export function getTroublemakerActors(state){
 // presentation state, keyed by the game's immutable seed, never by array index or
 // RNG. Keeping live reservations avoids reassigning survivors when a card closes.
 const EVENT_HOMES=Object.freeze([910,1200,600,1360,220,1520,70,1035]);
+const RESIDENT_HOMES=Object.freeze({he:410,juan:1625,ce:2210});
 const actorLayouts=new Map();
 const actorHash=id=>{let hash=2166136261;for(const char of id)hash=Math.imul(hash^char.codePointAt(0),16777619);return hash>>>0;};
 const eventOrder=(a,b)=>(a.createdDay||0)-(b.createdDay||0)||a.id.localeCompare(b.id);
@@ -72,7 +73,7 @@ function communityActors(state,time,reduced,marked){
  const people=[];
  // Keep a whole walking envelope clear, so ambient people never blink in and
  // out as a marked actor takes a step. Preserve the legacy trouble exclusion too.
- const blockers=[...getTroublemakerActors(state),...marked,{x:772},...Object.values(RESIDENT_PLACES).map(x=>({x}))];
+ const blockers=[...getTroublemakerActors(state),...marked,{x:772}];
  const count=Math.min(state.members||0,34,14+Math.floor(Math.max(0,(state.members||0)-14)/40));
  for(let i=0;i<count;i++){
   const baseX=i<10?210+(i*173)%1310:i<14?[1800,2070,2350,2660][i-10]:180+((i-14)*233)%2460;
@@ -86,7 +87,14 @@ function communityActors(state,time,reduced,marked){
 export function getSceneActors(state,time=0,reduced=false){
  const now=Number.isFinite(time)?time:0,marked=markedActors(state,now,reduced);
  const level=communityProgress(state).level;
- const residents=state.gameOver?[]:RESIDENTS.filter(person=>level>=person.level).map(person=>({id:'resident:'+person.id,role:'resident',residentId:person.id,x:RESIDENT_PLACES[person.id],y:748,style:person.style,mentor:isMentor(lifeOf(state).stories[person.id])}));
+ const residents=state.gameOver?[]:RESIDENTS.flatMap((person,index)=>{
+  if(level<person.level)return [];
+  const homeX=RESIDENT_HOMES[person.id];
+  // Leave room for each event marker and its 12-pixel walking motion.
+  const radius=marked.reduce((space,actor)=>Math.min(space,Math.abs(homeX-actor.homeX)-98),240);
+  const x=Math.round(homeX+(reduced?0:Math.sin(now/12000+index*2)*Math.max(0,radius)));
+  return [{id:'resident:'+person.id,role:'resident',residentId:person.id,x,y:810,style:person.style,mentor:isMentor(lifeOf(state).stories[person.id])}];
+ });
  const staff=state.gameOver?[]:Object.entries(ACTIVITY_PLACES).flatMap(([building,x])=>{const project=lifeOf(state).projects[building],hosting=project&&state.day>project.startedDay;return level<BUILDING_UNLOCKS[building]?[]:Array.from({length:project?hosting?4:2:1},(_,i)=>({id:`staff:${building}:${i}`,role:'staff',x:x+i*58+(reduced||i===0?0:Math.round(Math.sin(now/2200+i)*7)),y:hosting?690+i%2*38:700+i%2*25,style:4+i}));});
  return [...communityActors(state,now,reduced,marked),{id:'host',role:'host',x:772,y:748,style:0,patron:false},...marked,...staff,...residents];
 }
@@ -164,7 +172,10 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   if(s.timeSlot===1)r(0,0,WORLD_WIDTH,WORLD_HEIGHT,'#f3a44d20');
   if(s.timeSlot===2){r(0,0,WORLD_WIDTH,WORLD_HEIGHT,'#19244480');for(let i=0;i<58;i++)r((i*127+54)%WORLD_WIDTH,40+(i*43)%190,3,3,'#fff3c7');for(const x of [70,519,1380,1755,2210,2470]){ctx.fillStyle='#ffd87735';ctx.beginPath();ctx.arc(x,520,35,0,Math.PI*2);ctx.fill()}}
   const actors=getSceneActors(s,t,reduced);
-  for(const actor of actors){person(actor.x,actor.y,actor.style,t,actor.patron,actor.trouble);if(actor.mentor){r(actor.x+16,actor.y-56,10,20,'#e9bc56');r(actor.x+11,actor.y-51,20,10,'#f6d886');}}
+  for(const actor of actors){
+   person(actor.x,actor.y,actor.style,t,actor.patron,actor.trouble);
+   if(actor.mentor){r(actor.x+16,actor.y-56,10,20,'#e9bc56');r(actor.x+11,actor.y-51,20,10,'#f6d886');}
+  }
   const guests=getGuestNames();
   if(guests.length&&!s.gameOver){
    const walkers=actors.filter(actor=>actor.role==='member').sort((a,b)=>a.x-b.x);

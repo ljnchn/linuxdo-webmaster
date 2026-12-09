@@ -45,7 +45,7 @@ test('removing the challenge label leaves the community name, slogan and economi
   assert.match(functionLine('redraw'), /sum\.difficulty==='challenge'/);
 });
 
-test('the strategy shortcut follows saved and changed directions with the same icon and name as the picker', () => {
+test('the strategy shortcut shows only the selected icon and keeps the direction name accessible', () => {
   const source=app.slice(app.indexOf(' function renderManagement('),app.indexOf(' function renderSceneActors('));
   const render=renderFunction('$','state','STRATEGIES','REGISTRATIONS','icon',source+';renderManagement();');
   const picker=renderFunction('state','open','summarize','STRATEGIES','CHALLENGE','esc','icon',functionLine('strategy')+';strategy();');
@@ -55,7 +55,7 @@ test('the strategy shortcut follows saved and changed directions with the same i
     state=applyAction(state,{type:'strategy',strategy:id});
     const name=STRATEGIES.find(choice=>choice.id===id).name;
     render(selector=>selector==='#strategy-shortcut'?button:null,state,STRATEGIES,REGISTRATIONS,icon);
-    assert.equal(button.innerHTML,icon(symbol)+'<small>'+name+'</small>');
+    assert.equal(button.innerHTML,icon(symbol));
     assert.equal(button.title,'经营方向 · '+name);
     assert.equal(button['aria-label'],button.title);
     picker(state,(_,body)=>assert.ok(body.includes('data-strategy="'+id+'" class="chosen">'+icon(symbol))),summarize,STRATEGIES,CHALLENGE,String,icon);

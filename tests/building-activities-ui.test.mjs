@@ -80,11 +80,13 @@ test('rendered building buttons remove the document kiosk and route benefits and
   assert.deepEqual(destinations, ['benefits', 'resources']);
   const worldSource = app.split('\n').find(line => line.trimStart().startsWith('world=createWorld('));
   const canvasDestinations = [];
-  const renderSceneActors = () => {};
-  renderFunction('$', 'state', 'createWorld', 'dispatch', 'renderSceneActors', `let world;const environment={};${worldSource}`)(() => ({}), ready(), (_canvas, _getState, visit, onFrame) => {
-    assert.equal(onFrame, renderSceneActors, 'world rendering must receive the exact DOM-marker callback');
+  const frame = [], projections = [];
+  renderFunction('$', 'state', 'createWorld', 'dispatch', 'renderSceneActors', 'lifeView', `let world;const environment={};${worldSource}`)(() => ({}), ready(), (_canvas, _getState, visit, onFrame) => {
+    onFrame(frame);
     visit('benefits'); visit('resources');
-  }, action => canvasDestinations.push(action), renderSceneActors);
+  }, action => canvasDestinations.push(action), actors => projections.push(actors), {positionResidents: actors => projections.push(actors)});
+  assert.equal(projections.length, 2);
+  assert.ok(projections.every(actors => actors === frame), 'event and resident controls track the same drawn frame');
   assert.deepEqual(canvasDestinations, destinations);
 });
 

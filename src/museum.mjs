@@ -22,10 +22,10 @@ export function museumView(state,unlocked,local){
    const status=done?(local?'本局达成':'已解锁 · '+new Date(unlocked.get(item.id)).toLocaleDateString('zh-CN')):'进度 '+fmt(value)+' / '+fmt(item.threshold);
    return `<article class="achievement-card${done?' unlocked':''}" data-metal="${item.metal||''}">
     <span class="achievement-symbol">${icon(item.symbol||(done?'trophy':'closed'))}</span>
-    <div><strong>${item.name}</strong>${item.badge?`<small class="badge-catalog">${item.metal}章 · 论坛徽章第 ${item.badge} 号</small>`:''}
-    <p>${item.description}</p>${item.origin?`<small class="badge-origin">论坛原型 · ${item.origin}</small>`:''}<small class="museum-status">${status}</small></div></article>`;
+    <div class="achievement-body"><strong>${item.name}</strong>${item.badge?`<small class="badge-catalog">${item.metal}章 · 论坛徽章第 ${item.badge} 号</small>`:''}
+    <p>${item.description}</p>${item.origin?`<small class="badge-origin">论坛原型 · ${item.origin}</small>`:''}${done?'':`<progress class="museum-progress" value="${value}" max="${item.threshold}" aria-hidden="true"></progress>`}<small class="museum-status">${status}</small></div></article>`;
   }
-  return `<p class="museum-next">${next?`下一枚 <strong>${next.name}</strong> · ${next.description}`:'铜、银、金三枚均已集齐。'}</p>
+  return `<p class="museum-next">${next?`下一枚 <strong>${next.name}</strong> · ${next.description}（当前 ${fmt(Math.min(next.threshold,metrics[next.metric]))} / ${fmt(next.threshold)}）`:'铜、银、金三枚均已集齐。'}</p>
    <div class="museum-track">${track.map(exhibit).join('')}</div>
    <h3>同馆收藏</h3><div class="achievement-list">${items.filter(item=>!item.track).map(exhibit).join('')}</div>`;
  }

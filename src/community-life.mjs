@@ -4,7 +4,6 @@ export const COMMUNITY_LEVELS=Object.freeze([
  [3000,'跨城社区'],[8000,'区域枢纽'],[20000,'星际社区'],
 ].map(([members,name],i)=>Object.freeze({level:i+1,members,name})));
 export const PROJECT_DAYS=Object.freeze({'benefits-badge-draw':2,'resources-repository':2,'resources-course':3,'benefits-market':3,'resources-summit':4});
-export const RESIDENT_PLACES=Object.freeze({he:2070,juan:2350,ce:2660});
 export const SPECIALTIES=Object.freeze([
  {id:'welcome',name:'迎新友好',description:'每天额外迎接 1 位佬友，社区每满 500 人再加 1 位，最多额外 50 位；仍受注册和容量限制。'},
  {id:'knowledge',name:'内容为王',description:'每天稳定冒出一篇新内容，内容 +1。'},

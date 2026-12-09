@@ -6,7 +6,7 @@ export function createStreetTV(transport,redraw){
  function render(){
   if(!panel?.isConnected)return;
   const label=status?.enabled?'退出上电视':'我要上电视';
-  const detail=status?.enabled&&!status.eligible?'已开启，重回前十时恢复展示。':status?.enabled?'已开启。上榜时，其他玩家街景中的普通佬友会轮换显示你的 Linux DO 昵称；离榜暂停，重回前十恢复。':'任一榜单前十名可将自己的 Linux DO 昵称展示在大家的街景路人头顶。';
+  const detail=status?.enabled&&!status.eligible?'已开启，重回前十时恢复展示。':status?.enabled?'已开启。上榜时，其他玩家街景中的普通佬友会轮换显示你的 Linux DO 昵称；离榜暂停，重回前十恢复。':status&&!status.eligible?'任一榜单前十名可将自己的 Linux DO 昵称展示在大家的街景路人头顶（当前暂未进入前十）。':'任一榜单前十名可将自己的 Linux DO 昵称展示在大家的街景路人头顶。';
   markup(panel).html=`<strong>上电视</strong><p>${detail}</p><button type="button" class="secondary" aria-pressed="${!!status?.enabled}" ${writing||(!error&&!status?.enabled&&!status?.eligible)?'disabled':''}>${error?'重新读取':writing?'正在保存…':status?label:'正在读取…'}</button><small role="status">${error||''}</small>`;
   panel.querySelector('button').onclick=()=>error?refresh():refresh(!status.enabled);
  }
