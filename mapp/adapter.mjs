@@ -38,6 +38,8 @@ export async function initializeMapp({ render, sdk = getSDK() } = {}) {
     const sceneUrl = URL.createObjectURL(new Blob([scene], { type: 'image/png' }));
     const museum = await sdk.assets.readBytes('assets/badge-museum.png', { timeoutMs: 15_000 });
     const museumUrl = URL.createObjectURL(new Blob([museum], { type: 'image/png' }));
+    const mask = await sdk.assets.readBytes('assets/scene-light-mask.png', { timeoutMs: 15_000 });
+    const maskUrl = URL.createObjectURL(new Blob([mask], { type: 'image/png' }));
     // Local avatar assets become blob URLs so the sandbox never needs a remote image host.
     const avatars = {};
     await Promise.all(RESIDENTS.map(async person => {
@@ -46,7 +48,7 @@ export async function initializeMapp({ render, sdk = getSDK() } = {}) {
         avatars[person.avatar] = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
       } catch { /* decorative only; fall back to the packaged relative path */ }
     }));
-    await render(createPlatformTransport(sdk), { storage, sceneUrl, museumUrl, avatars, saveFile: (name, data) => sdk.files.save(name, data) });
+    await render(createPlatformTransport(sdk), { storage, sceneUrl, museumUrl, maskUrl, avatars, saveFile: (name, data) => sdk.files.save(name, data) });
   } catch (error) {
     const notice = document.createElement('p');
     notice.setAttribute('role', 'alert');

@@ -440,3 +440,245 @@ dialog[open]{animation:dialog-in .16s ease-out}
 @keyframes boot-slide{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
 @media(max-width:700px){#toast-region[popover]{top:14px}}
 @media(prefers-reduced-motion:reduce){dialog[open],.loading-line:after{animation:none!important}}
+
+/* Compact, refined scale for dialogs, buttons, and modal typography. */
+.top-tools .icon-button{width:36px;height:36px;border-radius:9px}
+.top-tools .icon-button .icon{width:18px;height:18px}
+.side-nav{gap:6px;padding:4px}
+.side-nav>button{width:42px;min-width:42px;min-height:42px;height:42px;padding:8px}
+.side-nav>button .icon,.side-nav #registration-symbol,.side-nav #registration-symbol .icon{width:20px;height:20px}
+.side-nav .registration-dot{width:6px;height:6px;top:4px;right:4px}
+.pan-hint button{width:38px;min-height:38px;border-radius:8px}
+.pan-hint button .icon{width:18px;height:18px}
+.toast{font-size:12px;line-height:1.5;padding:8px 14px;border-radius:7px}
+
+dialog{width:min(500px,calc(100vw - 32px));max-height:calc(100svh - 96px);border-radius:10px;font-size:13px;line-height:1.55}
+.modal-head{padding:10px 18px;gap:12px}
+.modal-head h2{font-size:15.5px;line-height:1.35;font-weight:700}
+.modal-head .close{width:32px;height:32px;min-width:32px;min-height:32px;border-radius:7px}
+.modal-head .close .icon{width:16px;height:16px}
+#dialog-body{padding:14px 18px 16px}
+.modal-pause{padding:6px 14px;font-size:11px}
+.modal-copy{font-size:12.5px;line-height:1.65;margin:0 0 12px}
+.info-box{font-size:12px;line-height:1.65;padding:10px 12px;margin:12px 0;border-radius:7px}
+.prototype-note{font-size:11px;line-height:1.6;margin:8px 0 0}
+
+.primary,.secondary{min-height:34px;padding:7px 14px;font-size:12.5px;gap:6px;border-radius:6px}
+.primary .icon,.secondary .icon{width:14px;height:14px}
+.intro-panel .primary,.end-panel .primary{min-height:38px;padding:8px 18px;font-size:13px}
+.field-label{font-size:11.5px;margin:10px 0 6px}
+input,select{min-height:36px;padding:7px 10px;font-size:13px;border-radius:6px}
+.profile-defaults{min-height:30px;padding:4px 0;margin:4px 0 6px;font-size:11.5px}
+.profile-save{margin-top:12px}
+
+.operation-speeds{margin-bottom:12px}
+.operation-speeds button{min-height:34px;gap:5px}
+.operation-speeds .icon{width:13px;height:13px}
+.operation-speeds b{font-size:12.5px}
+.settings-actions{gap:7px;margin-top:12px}
+.settings-actions .secondary{min-height:34px;padding:7px 10px;font-size:12px}
+.chatter-setting .icon{width:15px;height:15px}
+.confirm-actions{gap:8px;margin-top:12px}
+
+.registration-options{gap:7px}
+.registration-options button{min-height:54px;padding:10px 12px;gap:10px}
+.registration-options button>.icon{width:20px;height:20px}
+.registration-copy strong{font-size:13.5px}
+.registration-copy small{font-size:11.5px;line-height:1.5;margin-top:2px}
+.registration-check{font-size:15px}
+
+.direction-stats{gap:8px;margin:0 0 12px}
+.direction-stats>div{padding:10px 12px;gap:6px}
+.direction-stats>div>span{font-size:11.5px;gap:5px}
+.direction-stats .icon{width:15px;height:15px}
+.direction-stats strong{font-size:18px}
+.strategy-list{gap:7px}
+.strategy-list button{padding:10px 12px;gap:10px}
+.strategy-list button>.icon:first-child{width:20px;height:20px}
+.strategy-list strong{font-size:13.5px}
+.strategy-list small{font-size:11.5px;line-height:1.5;margin-top:2px}
+.strategy-list b{font-size:10.5px;padding:2px 6px}
+
+.server-list{gap:5px;margin-bottom:12px}
+.server-row{min-height:46px;padding:7px 10px;gap:10px;grid-template-columns:24px minmax(0,1fr) auto}
+.server-row-icon .icon{width:18px;height:18px}
+.server-identity strong,.server-price b{font-size:13.5px}
+.server-identity small,.server-price small{font-size:11px;line-height:1.4}
+.purchase-summary{padding:10px 0;font-size:12px}
+#server-forecast{margin:10px 0}
+
+.stat-pair{padding:12px 10px;gap:12px;margin-bottom:14px;border-radius:8px}
+.stat-pair b{font-size:22px}
+.stat-pair b small{font-size:11px}
+.stat-pair span{font-size:11px;margin-top:3px}
+.growth-chart{height:110px}
+.chart-caption{font-size:11px;margin:6px 0 12px}
+.finance-summary{padding:12px;gap:8px;border-radius:8px}
+.finance-summary>span{font-size:12px}
+.finance-summary>strong{padding-top:8px;font-size:13px}
+
+.building-intro{font-size:14px;margin:0 0 10px;line-height:1.55}
+.building-intro small{font-size:11.5px}
+.building-mastery{font-size:11.5px;padding:6px 0}
+.mentor-credit{min-height:32px;font-size:11.5px}
+.project-progress{padding:10px 12px;gap:6px;margin:8px 0}
+.project-progress strong{font-size:12.5px}
+.project-progress>span,.project-progress small{font-size:11px}
+.activity-status{padding:9px 11px;margin-bottom:12px;font-size:12px;gap:8px}
+.activity-status>.icon{width:17px;height:17px}
+.activity-status small{font-size:10.5px;margin-top:2px}
+.activity-grid{gap:8px}
+.activity-card{min-height:132px;padding:11px;gap:6px}
+.activity-icon{width:30px;height:30px;border-radius:6px}
+.activity-icon .icon{width:17px;height:17px}
+.activity-heading{font-size:12.5px;line-height:1.45}
+.activity-heading>b{font-size:10.5px;padding:1px 5px}
+.activity-description,.activity-effects{font-size:11px;line-height:1.55}
+.activity-level,.admission-preview,.activity-blocked{font-size:10.5px;line-height:1.5}
+.building-locked{padding:4px 4px 12px}
+.building-locked h3{font-size:16px;margin:8px 0}
+.building-locked p:last-child{font-size:12px;line-height:1.65}
+.unlock-emblem{width:42px;height:42px}
+.unlock-emblem .icon{width:22px;height:22px}
+.unlock-list>div{padding:9px 2px;font-size:12px}
+
+.event-modal-card{padding:0 0 16px;margin:0 0 16px}
+.event-kind{font-size:11px}
+.event-kind .icon{width:15px;height:15px}
+.event-modal-card h3{font-size:15.5px;line-height:1.4;margin:8px 0 6px}
+.event-modal-card>p{font-size:12.5px;line-height:1.65;margin:0 0 10px}
+.event-choices{gap:7px}
+.event-choices button{min-height:46px;padding:8px 10px;border-radius:7px}
+.event-choices button>span{font-size:12.5px}
+.event-choices button>small{font-size:11px;line-height:1.45;margin-top:3px}
+.event-deadline{font-size:11px;margin-top:8px}
+
+.goal-row{min-height:40px;padding:8px 10px;gap:9px;grid-template-columns:18px minmax(0,1fr) auto}
+.goal-row>.icon{width:16px;height:16px}
+.goal-copy strong{font-size:12.5px;line-height:1.45}
+.goal-copy .goal-progress{margin-top:5px}
+.goal-row small{font-size:11px}
+.level-details,.story-recollection{margin:12px 0 10px}
+.level-details summary,.story-recollection summary{padding:9px 0;font-size:12px}
+.level-road{gap:6px}
+.level-road>span{padding:6px 8px;font-size:11px}
+.level-road small{margin-top:2px;font-size:10px}
+
+.resident-row{grid-template-columns:40px minmax(0,1fr) auto;gap:10px;padding:10px 4px}
+.resident-row .resident-portrait,.resident-portrait{width:40px;height:46px;border-radius:6px}
+.resident-copy strong{font-size:13.5px;gap:4px 8px}
+.resident-copy strong small{font-size:11px}
+.resident-row .resident-copy>span{font-size:12px;line-height:1.5;margin-top:3px}
+.resident-row .resident-copy>small,.resident-status{font-size:11px;margin-top:2px}
+.resident-heading{gap:10px}
+.resident-heading strong{font-size:14px}
+.resident-heading small{font-size:11px;margin-top:2px}
+.story-memory,.story-perk,.story-history{font-size:12px;line-height:1.6}
+.story-memory{padding:6px 0}
+#dialog-body>h3{font-size:15px;margin:10px 0 6px}
+.story-options{gap:7px;margin:12px 0}
+.story-options button{padding:10px 12px;gap:4px 10px}
+.story-options strong{font-size:13px;line-height:1.45}
+.story-options span,.story-options small{font-size:11.5px}
+
+.specialty-options{gap:8px}
+.specialty-options button{padding:11px 13px;gap:4px}
+.specialty-options strong{font-size:13.5px}
+.specialty-options span{font-size:11.5px;line-height:1.55}
+.review-list{margin-bottom:12px}
+.review-row{padding:12px 0;gap:12px}
+.review-row h3{font-size:13.5px}
+.review-row p{font-size:11.5px;margin:3px 0}
+.review-row small{font-size:11px}
+.review-medal .icon{width:26px;height:26px}
+
+.museum-total{font-size:12px}
+.museum-rooms{gap:6px;margin-block:10px}
+.museum-rooms button{min-height:52px;padding:6px 4px;gap:2px}
+.museum-rooms .icon{width:18px;height:18px}
+.museum-rooms strong{font-size:12px}
+.museum-rooms small{font-size:10.5px}
+.museum-next{font-size:11.5px;margin:8px 0}
+#museum-room h3{font-size:13px;margin:12px 0 8px}
+.museum-track,.achievement-list{gap:7px}
+.achievement-card{padding:10px 12px;gap:10px}
+.achievement-symbol{padding:7px;border-radius:7px}
+.achievement-symbol .icon{width:18px;height:18px}
+.achievement-card strong{font-size:13px}
+.achievement-card p{font-size:11.5px;line-height:1.5;margin:3px 0}
+.achievement-card small{font-size:10.5px;line-height:1.45}
+
+.rank-tabs{margin-bottom:10px;gap:6px}
+.rank-tabs button{font-size:12px}
+.personal-record{padding:6px 0;font-size:11px}
+.personal-record strong{font-size:12.5px}
+.rank-television{padding:10px 0;margin-bottom:10px;gap:2px 10px}
+.rank-television strong{font-size:13px}
+.rank-television p,.rank-television small{font-size:11.5px;line-height:1.55}
+:root .rank-row{grid-template-columns:20px 34px minmax(0,1fr) auto;gap:9px;padding:10px 0}
+.rank-row>b{font-size:15px}
+.rank-avatar{width:34px;height:34px;font-size:13px}
+.rank-user-name{font-size:12.5px}
+.rank-community{font-size:11px;margin-top:2px}
+.rank-row small{font-size:10.5px;margin-top:2px}
+.rank-row>strong{font-size:14px}
+
+.mail-summary{padding-bottom:12px;gap:10px}
+.mail-summary>b{font-size:18px}
+.sponsor-row{padding:10px 0;gap:10px}
+.letter-icon{width:32px;height:32px;border-radius:7px}
+.letter-icon .icon{width:17px;height:17px}
+.sponsor-row strong{font-size:12.5px}
+.sponsor-row small{font-size:11px;margin-top:2px}
+.sponsor-row button{min-height:30px;padding:5px 10px;font-size:11.5px}
+
+.timeline li{padding:0 0 12px;gap:10px;font-size:12px;line-height:1.6}
+.timeline small{width:46px;font-size:11px}
+.play-guide summary{min-height:34px;padding:8px 2px;font-size:13px}
+.play-guide p{font-size:12px;line-height:1.65;margin:0 0 8px}
+.help-links{margin:12px 0;font-size:11.5px}
+.help-links button{font-size:11.5px}
+.backup-list{margin-top:12px}
+.backup-row{padding:10px 0;gap:10px}
+.backup-row strong{font-size:12.5px}
+.backup-row small{font-size:10.5px;margin-top:2px}
+.backup-row .secondary{min-height:30px;padding:5px 10px;font-size:11.5px}
+.room-grid{gap:7px;margin:12px 0}
+.room-grid>button{padding:10px 8px;gap:4px}
+.room-grid .icon{width:18px;height:18px}
+.room-grid strong{font-size:12px}
+.room-grid span{font-size:10.5px}
+.empty-state{padding:18px 10px;font-size:12px;line-height:1.65}
+.empty-state>.icon{width:32px;height:32px;margin:0 auto 10px}
+.empty-state h3{font-size:15px;margin:6px 0 4px}
+.end-emblem .linux-mark{width:50px;height:50px}
+.end-station{font-size:16px;margin-bottom:14px}
+
+@media(max-width:700px){
+ dialog{width:calc(100vw - 24px);max-height:calc(100svh - 80px - env(safe-area-inset-bottom))}
+ .modal-head{padding:8px 14px}
+ .modal-head h2{font-size:15px}
+ .modal-head .close{width:36px;height:36px;min-width:36px;min-height:36px}
+ #dialog-body{padding:12px 14px 14px}
+ .primary,.secondary{min-height:36px;font-size:12.5px}
+ input,select{font-size:14px;min-height:38px}
+ .side-nav>button{width:40px;min-width:40px;height:42px;min-height:42px;padding:7px}
+ .top-tools .icon-button{width:36px;min-width:36px;height:36px;min-height:36px}
+}
+
+/* Weather & festival pill button + atmosphere selector chips. */
+.weather{cursor:pointer;transition:background-color .14s,border-color .14s}
+.weather:hover{background:#fffdf5;border-color:#b3966a}
+.weather[data-festival="christmas"]{border-color:#98b29b;background:#f7fbf4ee;color:#3d5841}
+.weather[data-festival="christmas"] .icon{color:#527f9e}
+.weather[data-weather="snow"] .icon{color:#4e7ea1}
+.weather[data-weather="rain"] .icon{color:#51718a}
+.weather[data-weather="petals"] .icon{color:#c96c87}
+.atmosphere-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip-button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:5px 10px;border:1px solid #d4bf9b;border-bottom-width:2px;border-radius:7px;background:#fff9ec;color:#664e32;font-size:12px}
+.chip-button .icon{width:14px;height:14px}
+.chip-button:hover{background:#f7ebd2;border-color:#bf9a63}
+.chip-button.selected{background:#f6e1b2;border-color:#b58642;color:#694218;font-weight:700}
+
+/* WebGL2 lighting compositor & crisp post-lighting weather/label layer */
+.world-gl,.world-hud{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:fill;pointer-events:none;image-rendering:pixelated}

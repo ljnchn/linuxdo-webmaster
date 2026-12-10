@@ -32,6 +32,7 @@ test('SDK initialization reports failures and only signals lifecycle after a suc
           assert.equal(typeof environment.storage.getItem, 'function');
           URL.revokeObjectURL(environment.sceneUrl);
           URL.revokeObjectURL(environment.museumUrl);
+          URL.revokeObjectURL(environment.maskUrl);
         };
         if (failure) {
           await assert.rejects(initializeMapp({ sdk, render }));
@@ -47,6 +48,7 @@ test('SDK initialization reports failures and only signals lifecycle after a suc
           'handshake', ['storage', { timeoutMs: 15_000 }],
           ['asset', 'assets/community-sharing-day-v2.png', { timeoutMs: 15_000 }],
           ['asset', 'assets/badge-museum.png', { timeoutMs: 15_000 }],
+          ['asset', 'assets/scene-light-mask.png', { timeoutMs: 15_000 }],
           ['asset', 'assets/avatars/neo.jpg', { timeoutMs: 15_000 }],
           ['asset', 'assets/avatars/smnet.jpg', { timeoutMs: 15_000 }],
           ['asset', 'assets/avatars/syokatu.jpg', { timeoutMs: 15_000 }],
