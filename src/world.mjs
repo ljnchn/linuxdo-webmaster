@@ -260,14 +260,21 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
  const media=matchMedia('(prefers-reduced-motion: reduce)');let reduced=media.matches,running=true,raf=0,last=0;
  const museum=SCENE_BUILDINGS.find(building=>building.id==='museum');
  const getDayFraction=typeof options?.getDayFraction==='function'?options.getDayFraction:null;
+ const getViewCenter=typeof options?.getViewCenter==='function'?options.getViewCenter:null;
  const maskUrl=options?.maskUrl??'assets/scene-light-mask.png';
+ const geomUrl=options?.geomUrl??'assets/scene-geom-mask.png';
+ const foregroundUrl=options?.foregroundUrl??'assets/scene-foreground.png';
+ let viewCenterX=DEFAULT_SCENE_CENTER/WORLD_WIDTH;
+ let lastLighting=null;
 
- // Mount optional WebGL2 lighting compositor + crisp post-lighting HUD overlay (weather + guest tags)
+ // Mount optional WebGL2 lighting + 2.5D parallax compositor + crisp post-lighting HUD overlay
  // In headless/Node test environments or browsers without WebGL2, glRenderer is null and 2D fallback runs cleanly.
  const glRenderer=createWorldGL(canvas,{
   width:WORLD_WIDTH,
   height:WORLD_HEIGHT,
   maskUrl,
+  geomUrl,
+  foregroundUrl,
   onReady:()=>{if(running)draw(reduced?0:performance.now());},
  });
  let hudCanvas=null,hudCtx=null;
@@ -292,7 +299,7 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
  const rect=(targetCtx,x,y,w,h,c)=>{targetCtx.fillStyle=c;targetCtx.fillRect(Math.round(x),Math.round(y),w,h);};
  const r=(x,y,w,h,c)=>rect(ctx,x,y,w,h,c);
 
- function person(actor,t){
+ function person(actor,t,dayTime=0.25,weather='clear'){
   const {x,y,style:i,patron=false,trouble=false,facing=0,moving=false,role='member',residentId=null}=actor;
   const isHost=role==='host';
   const c=trouble?'#52616b':isHost?'#e89a2c':SHIRT_PALETTE[i%SHIRT_PALETTE.length];
@@ -314,9 +321,22 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   ctx.translate(Math.round(x),Math.round(y));
   ctx.scale(3,3);
 
+  // Directional sun cast shadow on brick sidewalk (leans right in morning, short at midday, leans left at sunset)
+  const sunArc=Math.max(0,Math.min(1,dayTime/0.68));
+  const nightFade=Math.max(0,Math.min(1,(dayTime-0.62)/0.14));
+  const weatherSoft=weather==='rain'||weather==='cloudy'?0.45:1;
+  const castVis=(1-nightFade)*weatherSoft;
+  if(castVis>0.08){
+   const skew=Math.round((0.5-sunArc)*18); // +9px right at dawn, 0 at noon, -9px left at sunset
+   const sx=skew>=0?-2:-2+skew, sw=20+Math.abs(skew);
+   const alpha=Math.round(castVis*38).toString(16).padStart(2,'0');
+   r(sx,20,sw,4,'#221a2d'+alpha);
+   if(Math.abs(skew)>=4)r(skew>0?12:-4+skew,19,Math.abs(skew)+4,3,'#221a2d'+Math.round(castVis*24).toString(16).padStart(2,'0'));
+  }
+
   // Soft two-tier ground contact shadow (stays anchored on sidewalk while character bobs)
-  r(-5,20,24,4,'#2920262b');
-  r(-2,21,18,2,'#1e161d3a');
+  r(-5,20,24,4,'#29202630');
+  r(-2,21,18,2,'#1e161d44');
 
   // Legs & shoes with natural 4-frame stride
   const lLegH=6+(leftStep>0?1:0), rLegH=6+(rightStep>0?1:0);
@@ -575,12 +595,16 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
 
   const atmosphere=getAtmosphere?getAtmosphere(s):resolveAtmosphere(s);
   const dayFraction=getDayFraction?getDayFraction():0.5;
+  if(getViewCenter){const nextCenter=getViewCenter();if(Number.isFinite(nextCenter))viewCenterX=Math.max(0,Math.min(1,nextCenter));}
   const lighting=buildLightingFrame(s,atmosphere,dayFraction,t,reduced);
+  lighting.viewCenterX=viewCenterX;
+  lighting.parallax=!reduced;
+  lastLighting=lighting;
 
   drawFestivalProps(atmosphere.festival,s.timeSlot,t);
   const actors=getSceneActors(s,t,reduced);
   for(const actor of actors){
-   person(actor,t);
+   person(actor,t,lighting.dayTime,atmosphere.weather);
    if(actor.mentor){r(actor.x+16,actor.y-56,10,20,'#e9bc56');r(actor.x+11,actor.y-51,20,10,'#f6d886');}
   }
 
@@ -618,6 +642,16 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
  canvas.addEventListener('click',click);canvas.addEventListener('pointermove',move);media.addEventListener?.('change',change);draw();if(!reduced)raf=requestAnimationFrame(frame);
  return{
   redraw:()=>draw(reduced?0:performance.now()),
+  setViewCenter:value=>{
+   if(!running||!Number.isFinite(value))return;
+   const clamped=Math.max(0,Math.min(1,value));
+   if(Math.abs(clamped-viewCenterX)<0.0005)return;
+   viewCenterX=clamped;
+   if(glRenderer&&lastLighting&&!reduced){
+    lastLighting.viewCenterX=viewCenterX;
+    glRenderer.render(lastLighting);
+   }
+  },
   destroy:()=>{
    if(!running)return;
    running=false;

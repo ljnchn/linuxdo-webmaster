@@ -34,6 +34,8 @@ const output = await pack({
     'assets/community-sharing-day-v2.png': await readFile(new URL('public/assets/community-sharing-day-v2.png', root)),
     'assets/badge-museum.png': await readFile(new URL('public/assets/badge-museum.png', root)),
     'assets/scene-light-mask.png': await readFile(new URL('public/assets/scene-light-mask.png', root)),
+    'assets/scene-geom-mask.png': await readFile(new URL('public/assets/scene-geom-mask.png', root)),
+    'assets/scene-foreground.png': await readFile(new URL('public/assets/scene-foreground.png', root)),
     ...avatarFiles,
   },
 });

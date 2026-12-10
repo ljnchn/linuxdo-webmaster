@@ -66,3 +66,21 @@ test('computeDayTime maps three game periods continuously from dawn to deep nigh
  assert.ok(samples[4]>0.6&&samples[4]<0.72,'slot 1 ends around golden sunset');
  assert.ok(samples[6]>0.9,'slot 2 ends in deep night');
 });
+
+test('createWorld exposes safe setViewCenter parallax hook without mutating state',()=>{
+ const media={matches:true,addEventListener(){},removeEventListener(){}};
+ const originals={matchMedia:globalThis.matchMedia,requestAnimationFrame:globalThis.requestAnimationFrame,cancelAnimationFrame:globalThis.cancelAnimationFrame};
+ globalThis.matchMedia=()=>media;globalThis.requestAnimationFrame=()=>1;globalThis.cancelAnimationFrame=()=>{};
+ const ctx=new Proxy({},{get(t,p){return t[p]||(()=>{})},set(t,p,v){t[p]=v;return true}});
+ const canvas={style:{},getContext:()=>ctx,addEventListener(){},removeEventListener(){}};
+ const state=createGame(),before=structuredClone(state);
+ try{
+  const world=createWorld(canvas,()=>state,()=>{},null,undefined,()=>[],undefined,null,{getViewCenter:()=>0.45});
+  assert.equal(typeof world.setViewCenter,'function');
+  world.setViewCenter(0.1);
+  world.setViewCenter(0.85);
+  world.setViewCenter(NaN);
+  assert.deepEqual(state,before);
+  world.destroy();
+ }finally{Object.assign(globalThis,originals);}
+});

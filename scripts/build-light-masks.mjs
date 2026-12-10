@@ -110,6 +110,11 @@ export function encodePNG(width, height, rgba) {
 }
 
 const clamp = (v, lo = 0, hi = 255) => Math.max(lo, Math.min(hi, Math.round(v)));
+const clampF = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+const smoothstep = (e0, e1, x) => {
+  const t = clampF((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const WORLD_W = 2823, WORLD_H = 941;
 const MUSEUM = { x: 1346, y: 430, w: 238, h: 295 };
 
@@ -142,11 +147,39 @@ function rgbToHsv(r, g, b) {
   return { h, s: max > 1e-5 ? d / max : 0, v: max };
 }
 
+function boxBlur(src, W, H, radius) {
+  const tmp = new Float32Array(W * H);
+  const dst = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    let sum = 0, cnt = 0;
+    for (let x = 0; x <= radius && x < W; x++) { sum += src[y * W + x]; cnt++; }
+    for (let x = 0; x < W; x++) {
+      tmp[y * W + x] = sum / cnt;
+      const add = x + radius + 1, rem = x - radius;
+      if (add < W) { sum += src[y * W + add]; cnt++; }
+      if (rem >= 0) { sum -= src[y * W + rem]; cnt--; }
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let sum = 0, cnt = 0;
+    for (let y = 0; y <= radius && y < H; y++) { sum += tmp[y * W + x]; cnt++; }
+    for (let y = 0; y < H; y++) {
+      dst[y * W + x] = sum / cnt;
+      const add = y + radius + 1, rem = y - radius;
+      if (add < H) { sum += tmp[add * W + x]; cnt++; }
+      if (rem >= 0) { sum -= tmp[rem * W + x]; cnt--; }
+    }
+  }
+  return dst;
+}
+
 export async function generateLightMask({
   scenePath = 'public/assets/community-sharing-day-v2.png',
   museumPath = 'public/assets/badge-museum.png',
   outPath = 'public/assets/scene-light-mask.png',
-  previewPath = null,
+  geomPath = 'public/assets/scene-geom-mask.png',
+  fgPath = 'public/assets/scene-foreground.png',
+  previewDir = null,
 } = {}) {
   const [sceneBuf, museumBuf] = await Promise.all([readFile(scenePath), readFile(museumPath)]);
   const scene = decodePNG(sceneBuf);
@@ -160,6 +193,7 @@ export async function generateLightMask({
 
   // Composite scene + badge museum at half resolution for analysis
   const comp = new Uint8Array(W * H * 4);
+  const lumArr = new Float32Array(W * H);
   const isMuseum = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) {
     const wy = toWorldY(y);
@@ -181,11 +215,11 @@ export async function generateLightMask({
       }
       const idx = (y * W + x) * 4;
       comp[idx] = clamp(r); comp[idx + 1] = clamp(g); comp[idx + 2] = clamp(b); comp[idx + 3] = 255;
+      lumArr[y * W + x] = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     }
   }
 
   // 1. Sky Mask via top-down BFS flood fill on sky/cloud/distant-haze pixels
-  // Also seed known open-air sky pockets visible through the Benefits Pavilion & Library Balcony
   const sky = new Float32Array(W * H);
   const visited = new Uint8Array(W * H);
   const queue = new Int32Array(W * H);
@@ -197,10 +231,8 @@ export async function generateLightMask({
     const o = idx * 4;
     const r = comp[o], g = comp[o + 1], b = comp[o + 2];
     const { h, s, v } = rgbToHsv(r, g, b);
-    // Pure blue/cyan sky & warm sunlit white clouds
     const isBlueSky = h >= 175 && h <= 232 && v >= 0.62 && s <= 0.45 && b >= r - 8;
     const isCloud = v >= 0.78 && s <= 0.22 && (r + g + b) / 3 >= 198;
-    // Distant hazy blue-grey city towers & horizon mist (only above y=555)
     const isDistantCity = wy < 555 && h >= 176 && h <= 228 && v >= 0.54 && v <= 0.86 && s <= 0.30 && b >= r - 6 && g >= r - 6;
     if (isBlueSky || isCloud) return 1.0;
     if (isDistantCity) return 0.62;
@@ -249,40 +281,24 @@ export async function generateLightMask({
     }
   }
 
-  // Soft 1-pixel dilate/smooth on sky edges to eliminate bright blue sky fringes around rooftops
+  // Soft 1-pixel anti-alias on sky edges to avoid blue halo around roofs
   const skySmooth = new Float32Array(sky);
   for (let y = 1; y < H - 1; y++) {
     for (let x = 1; x < W - 1; x++) {
       const idx = y * W + x;
       if (sky[idx] === 0 && !isMuseum[idx] && toWorldY(y) < 555) {
         const nMax = Math.max(sky[idx - 1], sky[idx + 1], sky[idx - W], sky[idx + W]);
-        if (nMax > 0.5) {
-          const o = idx * 4;
-          const lum = (comp[o] + comp[o + 1] + comp[o + 2]) / 3;
-          // Only feather bright border pixels, never dark roof outlines
-          if (lum > 155) skySmooth[idx] = nMax * 0.45;
-        }
+        if (nMax > 0.5 && lumArr[idx] > 0.61) skySmooth[idx] = nMax * 0.45;
       }
     }
   }
 
-  // 2. Zone IDs & Curated Emissive Extraction (World coordinates: 2823 x 941)
-  // Zone encoding in Alpha:
-  // 0: Streetlamps / public outdoor lamps
-  // 36: Board (社区公告)
-  // 72: Cafe (搞七捻三)
-  // 108: Server shack (开发调优)
-  // 144: Badge Museum (徽章馆)
-  // 180: Benefits Pavilion (福利羊毛)
-  // 216: Resources Library (资源荟萃)
-  // 250: Sidewalk / ground surface (y >= 725)
+  // 2. Zone IDs & Curated Emissive Extraction (scene-light-mask.png)
   const ZONE = { lamp: 0, board: 36, cafe: 72, server: 108, museum: 144, benefits: 180, resources: 216, ground: 250 };
-
   const warm = new Float32Array(W * H);
   const tech = new Float32Array(W * H);
   const zone = new Uint8Array(W * H);
 
-  // Assign base zone map
   for (let y = 0; y < H; y++) {
     const wy = toWorldY(y);
     for (let x = 0; x < W; x++) {
@@ -299,7 +315,6 @@ export async function generateLightMask({
     }
   }
 
-  // Helper to paint radial emissive glow in world coordinates
   function addGlow(arr, cx, cy, rx, ry, strength, zoneOverride = null) {
     const x0 = Math.max(0, Math.floor((cx - rx) / WORLD_W * W));
     const x1 = Math.min(W - 1, Math.ceil((cx + rx) / WORLD_W * W));
@@ -319,7 +334,6 @@ export async function generateLightMask({
     }
   }
 
-  // Helper to extract lit pixels within a world rectangle matching a color predicate
   function extractRegion(rect, channel, predicate, strength = 1.0, zoneOverride = null) {
     const x0 = Math.max(0, Math.floor(rect.x / WORLD_W * W));
     const x1 = Math.min(W - 1, Math.ceil((rect.x + rect.w) / WORLD_W * W));
@@ -340,32 +354,24 @@ export async function generateLightMask({
     }
   }
 
-  // Warm lamp/window pixel predicate: bright warm yellows/oranges/creams, ignoring dark frames
   const isWarmLit = (r, g, b) => {
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     const warmness = (r - b) / 255;
     if (r < 175 || g < 125 || warmness < 0.14 || lum < 0.56) return 0;
     return Math.min(1, ((lum - 0.50) * 1.9 + (warmness - 0.12) * 1.3));
   };
-
-  // Bright interior window glass (including cream/gold panes)
   const isWindowPane = (r, g, b) => {
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     const warmness = (r - b) / 255;
     if (r < 165 || g < 130 || lum < 0.55 || warmness < 0.08) return 0;
     return Math.min(1, (lum - 0.48) * 2.1);
   };
-
-  // Server rack cyan/blue LEDs
   const isServerLed = (r, g, b) => {
     const { h, s, v } = rgbToHsv(r, g, b);
     if (h >= 175 && h <= 228 && s >= 0.28 && v >= 0.58) return Math.min(1, (v - 0.45) * 2.2);
-    // Bright white-cyan LED dots
     if (b >= 175 && g >= 165 && b > r + 15) return Math.min(1, (b - 140) / 115);
     return 0;
   };
-
-  // Computer monitor screens (cool blue-grey / backlit glass)
   const isMonitorGlow = (r, g, b) => {
     const { h, s, v } = rgbToHsv(r, g, b);
     if (h >= 170 && h <= 245 && v >= 0.34 && v <= 0.78 && s >= 0.10) return 0.75;
@@ -373,57 +379,42 @@ export async function generateLightMask({
     return 0;
   };
 
-  // === Streetlamps (Zone 0: lamp) ===
-  // Left streetlamp head (~x=81, y=462) and right streetlamp head (~x=2174, y=468)
+  // Streetlamps
   extractRegion({ x: 56, y: 425, w: 50, h: 68 }, warm, isWarmLit, 1.2, ZONE.lamp);
   addGlow(warm, 81, 462, 16, 22, 1.0, ZONE.lamp);
   extractRegion({ x: 2150, y: 432, w: 48, h: 68 }, warm, isWarmLit, 1.2, ZONE.lamp);
   addGlow(warm, 2174, 468, 16, 22, 1.0, ZONE.lamp);
 
-  // === 社区公告 (Zone 1: board) ===
-  // Soft warm spotlight illuminating the notice board from under the tiled eaves
+  // Board
   extractRegion({ x: 225, y: 530, w: 165, h: 112 }, warm, (r, g, b) => isWindowPane(r, g, b) * 0.42, 0.85, ZONE.board);
 
-  // === 搞七捻三 Cafe (Zone 2: cafe) ===
-  // Round Linux.do emblem soft backlit rim (strictly clipped to circular emblem)
+  // Cafe
   extractRegion({ x: 718, y: 345, w: 102, h: 102 }, warm, (r, g, b, wx, wy) => {
     const dx = wx - 769, dy = wy - 396;
-    if (dx * dx + dy * dy > 44 * 44) return 0;
-    return (r > 195 && g > 145) ? 0.52 : 0;
+    return (dx * dx + dy * dy <= 44 * 44 && r > 195 && g > 145) ? 0.52 : 0;
   }, 0.9, ZONE.cafe);
-  // 3 hanging pendant lamps under orange-striped awning
   extractRegion({ x: 610, y: 532, w: 200, h: 52 }, warm, isWarmLit, 1.25, ZONE.cafe);
   addGlow(warm, 643, 567, 16, 13, 0.95, ZONE.cafe);
   addGlow(warm, 706, 567, 16, 13, 0.95, ZONE.cafe);
   addGlow(warm, 770, 567, 16, 13, 0.95, ZONE.cafe);
-  // Warm interior counter & pastry display case
   extractRegion({ x: 604, y: 558, w: 306, h: 145 }, warm, isWindowPane, 0.82, ZONE.cafe);
 
-  // === 开发调优 Server Shack (Zone 3: server) ===
-  // Server rack blue LEDs on left bay
+  // Server shack
   extractRegion({ x: 1120, y: 556, w: 68, h: 152 }, tech, isServerLed, 1.35, ZONE.server);
-  // Warm workbench & overhead shop light on right bay
   extractRegion({ x: 1192, y: 548, w: 122, h: 140 }, warm, isWindowPane, 0.88, ZONE.server);
   addGlow(warm, 1252, 562, 24, 14, 0.72, ZONE.server);
 
-  // === 徽章馆 Badge Museum (Zone 4: museum) ===
-  // Exact regions inside museum rect (1346, 430, 238, 295):
-  // Upper left & right arched windows
+  // Badge museum
   extractRegion({ x: 1380, y: 560, w: 42, h: 56 }, warm, isWindowPane, 1.15, ZONE.museum);
   extractRegion({ x: 1510, y: 560, w: 42, h: 56 }, warm, isWindowPane, 1.15, ZONE.museum);
-  // Two wall sconces flanking doorway
   addGlow(warm, 1431, 667, 10, 12, 1.0, ZONE.museum);
   addGlow(warm, 1499, 667, 10, 12, 1.0, ZONE.museum);
-  // Arched transom + double glass doors
   extractRegion({ x: 1438, y: 638, w: 54, h: 72 }, warm, isWindowPane, 1.05, ZONE.museum);
-  // Left & right trophy display showcases
   extractRegion({ x: 1372, y: 644, w: 54, h: 66 }, warm, isWindowPane, 0.95, ZONE.museum);
   extractRegion({ x: 1504, y: 644, w: 54, h: 66 }, warm, isWindowPane, 0.95, ZONE.museum);
 
-  // === 福利羊毛 Benefits Pavilion (Zone 5: benefits) ===
-  // Top cupola lantern
+  // Benefits pavilion
   extractRegion({ x: 1852, y: 315, w: 72, h: 54 }, warm, isWarmLit, 1.05, ZONE.benefits);
-  // Fairy light garland bulbs under canopy (exact bulbs, avoiding open sky behind pavilion)
   for (const [fx, fy] of [
     [1688,529],[1712,533],[1741,525],[1767,521],
     [1842,519],[1872,530],[1901,533],[1926,527],[1949,518],
@@ -431,28 +422,21 @@ export async function generateLightMask({
   ]) {
     addGlow(warm, fx, fy, 9, 9, 0.98, ZONE.benefits);
   }
-  // Warm interior stalls & prize wheel soft glow (strictly below horizon line y=572)
   extractRegion({ x: 1756, y: 572, w: 326, h: 140 }, warm, (r, g, b) => isWindowPane(r, g, b) * 0.55, 0.72, ZONE.benefits);
 
-  // === 资源荟萃 Resources Library (Zone 6: resources) ===
-  // Upper-left balcony 2 pendant lamps
+  // Resources library
   addGlow(warm, 2328, 386, 15, 12, 1.0, ZONE.resources);
   addGlow(warm, 2418, 386, 15, 12, 1.0, ZONE.resources);
-  // Upper-right big arched window (clipped strictly to arch interior so stone trim stays unlit)
   extractRegion({ x: 2600, y: 322, w: 112, h: 146 }, warm, (r, g, b, wx, wy) => {
     const cx = 2656, archY = 382;
     if (wy < archY) {
       const dx = (wx - cx) / 50, dy = (wy - archY) / 56;
       if (dx * dx + dy * dy > 1) return 0;
-    } else if (wx < 2606 || wx > 2706) {
-      return 0;
-    }
+    } else if (wx < 2606 || wx > 2706) return 0;
     return isWindowPane(r, g, b);
   }, 1.15, ZONE.resources);
-  // Lower-left computer desk: overhead warm lamp + 2 cool glowing monitors
   addGlow(warm, 2360, 588, 22, 12, 0.88, ZONE.resources);
   extractRegion({ x: 2295, y: 615, w: 105, h: 55 }, tech, isMonitorGlow, 1.35, ZONE.resources);
-  // Lower-center arched glass doorway
   extractRegion({ x: 2436, y: 562, w: 96, h: 158 }, warm, (r, g, b, wx, wy) => {
     const cx = 2484, archY = 608;
     if (wy < archY) {
@@ -461,46 +445,390 @@ export async function generateLightMask({
     }
     return isWindowPane(r, g, b);
   }, 1.05, ZONE.resources);
-  // Lower-right wide bookshelf windows
   extractRegion({ x: 2566, y: 554, w: 206, h: 162 }, warm, isWindowPane, 1.05, ZONE.resources);
 
-  // Pack RGBA mask PNG
-  const out = new Uint8Array(W * H * 4);
+  const lightOut = new Uint8Array(W * H * 4);
   for (let i = 0; i < W * H; i++) {
-    out[i * 4] = clamp(skySmooth[i] * 255);
-    out[i * 4 + 1] = clamp(warm[i] * 255);
-    out[i * 4 + 2] = clamp(tech[i] * 255);
-    out[i * 4 + 3] = zone[i];
+    lightOut[i * 4] = clamp(skySmooth[i] * 255);
+    lightOut[i * 4 + 1] = clamp(warm[i] * 255);
+    lightOut[i * 4 + 2] = clamp(tech[i] * 255);
+    lightOut[i * 4 + 3] = zone[i];
+  }
+
+  // =========================================================================
+  // 3. Architectural Geometry Map: Normal.xy + Height/Depth + AO (scene-geom-mask.png)
+  // =========================================================================
+  const heightMap = new Float32Array(W * H);
+  const nxArr = new Float32Array(W * H);
+  const nyArr = new Float32Array(W * H);
+  const aoMap = new Float32Array(W * H).fill(1.0);
+
+  // Helper: architectural building masks & roof geometry in world coords (2823 x 941)
+  function evalBuildingGeom(wx, wy, idx) {
+    const sk = skySmooth[idx];
+    if (sk > 0.78) return { h: 0.0, nx: 0.0, ny: 0.0 }; // Pure sky
+    if (sk > 0.35) return { h: 0.12, nx: 0.0, ny: 0.05 }; // Distant city skyline
+
+    // Foreground flowerbed & grass strip (bottom)
+    if (wy >= 862) {
+      const ny = 0.55 - (wy - 862) / 140;
+      return { h: 0.96, nx: 0.0, ny };
+    }
+    // Brick sidewalk & stone curb (horizontal ground plane)
+    if (wy >= 724) {
+      const curbSlope = wy < 738 ? -0.18 : 0.0; // vertical curb lip faces viewer slightly
+      return { h: 0.44 + (wy - 724) / 140 * 0.08, nx: 0.0, ny: 0.80 + curbSlope };
+    }
+
+    // 1. 社区公告 (Board: x 145..445, roof y 455..525, posts/board y 525..724)
+    if (wx >= 140 && wx <= 450 && wy >= 445) {
+      if (wy < 528) {
+        const edge = (wx - 295) / 155;
+        return { h: 0.86, nx: edge * 0.25, ny: 0.64 }; // Terracotta tiled roof overhanging
+      }
+      if (wx >= 225 && wx <= 390 && wy >= 532 && wy <= 645) {
+        return { h: 0.56, nx: 0.0, ny: 0.0 }; // Recessed notice board
+      }
+      const edge = Math.abs(wx - 295) > 125 ? Math.sign(wx - 295) * 0.32 : 0;
+      return { h: 0.68, nx: edge, ny: 0.05 };
+    }
+
+    // 2. 搞七捻三 Cafe (x 455..1075, roof y 275..465, awning y 475..545, facade y 445..724)
+    if (wx >= 455 && wx <= 1075 && wy >= 265) {
+      // Triangular gable peak center at x=769, y=282
+      const distGable = Math.abs(wx - 769);
+      const gableTop = 278 + distGable * 0.54;
+      if (wy < 458) {
+        const inStoneTriangle = wy > gableTop + 24 && distGable < 176;
+        if (!inStoneTriangle) {
+          // Terracotta pitched roof & gable rafters
+          return { h: 0.87, nx: Math.sign(wx - 769) * 0.24, ny: 0.64 };
+        }
+        // Central stone pediment wall + round emblem
+        const edx = wx - 769, edy = wy - 396;
+        if (edx * edx + edy * edy < 46 * 46) {
+          return { h: 0.78, nx: edx / 68, ny: -edy / 68 }; // Raised circular emblem
+        }
+        return { h: 0.72, nx: 0.0, ny: 0.04 };
+      }
+      // Striped projecting awning (x 570..955, y 476..546)
+      if (wx >= 566 && wx <= 958 && wy >= 474 && wy <= 548) {
+        const edge = (wx - 762) / 210;
+        return { h: 0.87, nx: edge * 0.22, ny: 0.54 };
+      }
+      // Outdoor patio umbrellas (curved dome arc clipped cleanly to umbrella canopy!)
+      for (const ucx of [542, 992]) {
+        const udx = (wx - ucx) / 76, udy = (wy - 618) / 48;
+        if (wy <= 618 && udx * udx + udy * udy <= 1.0 && lumArr[idx] > 0.58) {
+          return { h: 0.84, nx: udx * 0.55, ny: 0.62 };
+        }
+      }
+      // Recessed cafe counter & display interior
+      if (wx >= 604 && wx <= 912 && wy >= 548 && wy <= 708) {
+        return { h: 0.54, nx: 0.0, ny: 0.02 };
+      }
+      // Brick pilasters on left & right walls
+      const sideBevel = wx < 515 ? -0.36 : wx > 1015 ? 0.36 : 0;
+      return { h: 0.70, nx: sideBevel, ny: 0.04 };
+    }
+
+    // 3. 开发调优 Server Shack (x 1078..1342, AC unit y 410..465, awning y 498..548, facade y 465..724)
+    if (wx >= 1076 && wx <= 1344 && wy >= 408) {
+      if (wx >= 1098 && wx <= 1192 && wy >= 410 && wy <= 466) {
+        return { h: 0.80, nx: (wx - 1145) / 80, ny: wy < 424 ? 0.55 : 0.05 }; // AC unit box
+      }
+      if (wy < 498) return { h: 0.78, nx: 0.0, ny: 0.45 }; // Flat parapet roof
+      if (wx >= 1094 && wx <= 1336 && wy >= 498 && wy <= 548) {
+        return { h: 0.86, nx: (wx - 1215) / 160 * 0.25, ny: 0.56 }; // Projecting awning
+      }
+      if (wx >= 1118 && wx <= 1312 && wy >= 550 && wy <= 705) {
+        return { h: 0.56, nx: 0.0, ny: 0.02 }; // Recessed server rack & workbench
+      }
+      const sideBevel = wx < 1105 ? -0.35 : wx > 1318 ? 0.35 : 0;
+      return { h: 0.70, nx: sideBevel, ny: 0.04 };
+    }
+
+    // 4. 徽章馆 Badge Museum (exact sprite rect 1346..1584, y 430..725)
+    if (isMuseum[idx]) {
+      const mx = (wx - MUSEUM.x) / MUSEUM.w; // 0..1
+      const my = (wy - MUSEUM.y) / MUSEUM.h; // 0..1
+      if (my < 0.38) {
+        const nx = (mx - 0.5) * 0.55;
+        return { h: 0.88, nx, ny: 0.68 };
+      }
+      const inUpperWin = my >= 0.44 && my <= 0.62 && ((mx >= 0.15 && mx <= 0.32) || (mx >= 0.68 && mx <= 0.85));
+      const inLowerRecess = my >= 0.70 && my <= 0.96 && mx >= 0.11 && mx <= 0.89;
+      if (inUpperWin || inLowerRecess) {
+        return { h: 0.57, nx: 0.0, ny: 0.0 };
+      }
+      const sideBevel = mx < 0.10 ? -0.40 : mx > 0.90 ? 0.40 : 0;
+      return { h: 0.73, nx: sideBevel, ny: my >= 0.38 && my <= 0.43 ? 0.35 : 0.04 };
+    }
+
+    // 5. 福利羊毛 Benefits Pavilion (TRUE 3D hemispherical dome clipped to arch silhouette!)
+    if (wx >= 1618 && wx <= 2148 && wy >= 270) {
+      const cx = 1884;
+      if (wy < 368 && Math.abs(wx - cx) < 58) {
+        return { h: 0.92, nx: (wx - cx) / 55 * 0.65, ny: 0.58 };
+      }
+      const domeArcTop = 354 + Math.pow(Math.abs(wx - cx) / 260, 1.85) * 140;
+      if (wy >= domeArcTop && wy <= 518) {
+        const nx = clampF((wx - cx) / 245, -1, 1) * 0.78;
+        const domeT = clampF((518 - wy) / 164, 0, 1);
+        const ny = 0.25 + domeT * 0.62;
+        const h = 0.82 + Math.sqrt(Math.max(0, 1 - nx * nx)) * 0.11;
+        return { h, nx, ny };
+      }
+      if (wy > 518) {
+        const nearPillar = Math.abs(wx - 1660) < 20 || Math.abs(wx - 1770) < 20 || Math.abs(wx - 1998) < 20 || Math.abs(wx - 2108) < 20;
+        if (nearPillar) return { h: 0.74, nx: 0.0, ny: 0.05 };
+        return { h: 0.56, nx: 0.0, ny: 0.02 };
+      }
+    }
+
+    // 6. 资源荟萃 Resources Library (x 2248..2810, 2F balcony left + gable tower right)
+    if (wx >= 2246 && wx <= 2812 && wy >= 170) {
+      if (wx >= 2510 && wy < 328) {
+        const dx = wx - 2656;
+        const ridgeY = 180 + Math.abs(dx) * 0.88;
+        if (wy <= ridgeY + 26) {
+          return { h: 0.90, nx: Math.sign(dx) * 0.52, ny: 0.68 };
+        }
+        return { h: 0.74, nx: 0.0, ny: 0.05 };
+      }
+      if (wx < 2536 && wy >= 312 && wy <= 368) {
+        return { h: 0.86, nx: -0.12, ny: 0.62 };
+      }
+      if (wx >= 2265 && wx <= 2525 && wy > 368 && wy < 508) {
+        return { h: 0.55, nx: 0.0, ny: 0.02 };
+      }
+      if (wy >= 506 && wy <= 556) {
+        return { h: 0.82, nx: 0.0, ny: 0.38 };
+      }
+      const inBigArch = wx >= 2602 && wx <= 2710 && wy >= 325 && wy <= 470;
+      const inLowerGlass = wy >= 558 && wy <= 715 && (
+        (wx >= 2275 && wx <= 2405) || (wx >= 2436 && wx <= 2534) || (wx >= 2566 && wx <= 2774)
+      );
+      if (inBigArch || inLowerGlass) {
+        return { h: 0.55, nx: 0.0, ny: 0.0 };
+      }
+      const sideBevel = wx < 2272 ? -0.38 : wx > 2780 ? 0.38 : 0;
+      return { h: 0.73, nx: sideBevel, ny: 0.04 };
+    }
+
+    // Streetlamps (narrow pole + lantern head only, never grabbing background trees)
+    for (const lcx of [81, 2174]) {
+      const halfW = wy < 498 ? 22 : 10;
+      if (Math.abs(wx - lcx) < halfW && wy >= 425) {
+        return { h: 0.82, nx: (wx - lcx) / halfW * 0.55, ny: 0.15 };
+      }
+    }
+
+    // Background trees & hedges behind the street
+    return { h: 0.30, nx: 0.0, ny: 0.28 };
+  }
+
+  for (let y = 0; y < H; y++) {
+    const wy = toWorldY(y);
+    for (let x = 0; x < W; x++) {
+      const wx = toWorldX(x);
+      const idx = y * W + x;
+      const g = evalBuildingGeom(wx, wy, idx);
+      heightMap[idx] = g.h;
+      nxArr[idx] = g.nx;
+      nyArr[idx] = g.ny;
+    }
+  }
+
+  // Smooth the macro height slightly (2px) so depth transitions & contact shadows stay crisp without stair-stepping
+  const smoothH = boxBlur(heightMap, W, H, 1);
+
+  // Add subtle Sobel micro-relief normals (bricks, roof tiles, tree leaves, sidewalk stones)
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const idx = y * W + x;
+      if (skySmooth[idx] > 0.5) continue;
+      // 3x3 Sobel on luminance
+      const tl = lumArr[(y - 1) * W + (x - 1)], tc = lumArr[(y - 1) * W + x], tr = lumArr[(y - 1) * W + (x + 1)];
+      const ml = lumArr[y * W + (x - 1)],                                      mr = lumArr[y * W + (x + 1)];
+      const bl = lumArr[(y + 1) * W + (x - 1)], bc = lumArr[(y + 1) * W + x], br = lumArr[(y + 1) * W + (x + 1)];
+      const gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+      const gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+      // Damp micro-relief on very dark pixel outlines so black linework doesn't create harsh bevel noise
+      const reliefWeight = smoothstep(0.18, 0.42, lumArr[idx]) * 0.42;
+      const nx = clampF(nxArr[idx] - gx * reliefWeight, -0.95, 0.95);
+      // Note: screen Y goes down, world-up normal Y is positive -> +gy means brighter below -> surface faces down (-ny)
+      const ny = clampF(nyArr[idx] - gy * reliefWeight, -0.95, 0.95);
+      nxArr[idx] = nx;
+      nyArr[idx] = ny;
+    }
+  }
+
+  // Compute Architectural Ambient Occlusion (AO):
+  // 1) Local height-cavity AO: if surrounding pixels above/beside are higher than current pixel -> crease shadow!
+  // 2) Curated deep overhang AO under awnings, roofs, eaves, wall-to-curb base & flowerbed edge!
+  const wideH = boxBlur(heightMap, W, H, 5);
+  for (let y = 0; y < H; y++) {
+    const wy = toWorldY(y);
+    for (let x = 0; x < W; x++) {
+      const wx = toWorldX(x);
+      const idx = y * W + x;
+      if (skySmooth[idx] > 0.5) { aoMap[idx] = 1.0; continue; }
+
+      let ao = 1.0;
+      // Cavity AO when surrounded by higher geometry (roof overhangs, recessed windows, curb edge)
+      const overhangDiff = Math.max(0, wideH[idx] - heightMap[idx]);
+      ao -= clampF(overhangDiff * 1.45, 0, 0.42);
+
+      // Specific overhanging eaves/awning contact darkening just below overhangs
+      const aboveIdx = Math.max(0, y - 4) * W + x;
+      const aboveOverhang = Math.max(0, heightMap[aboveIdx] - heightMap[idx]);
+      ao -= clampF(aboveOverhang * 1.35, 0, 0.34);
+
+      // Wall-to-sidewalk grounding contact AO right along the building foundation (y=718..738)
+      if (wy >= 714 && wy <= 744) {
+        const distFoundation = Math.abs(wy - 725) / 16;
+        if (distFoundation < 1.0) ao -= (1.0 - distFoundation) * 0.24;
+      }
+
+      // Foreground flowerbed contact edge AO (y=852..872)
+      if (wy >= 850 && wy <= 874) {
+        const d = Math.abs(wy - 862) / 12;
+        if (d < 1.0) ao -= (1.0 - d) * 0.20;
+      }
+
+      // Subtle micro-AO from dark surface cracks
+      ao -= (1.0 - smoothstep(0.15, 0.48, lumArr[idx])) * 0.10;
+      aoMap[idx] = clampF(ao, 0.28, 1.0);
+    }
+  }
+  const smoothAO = boxBlur(aoMap, W, H, 1);
+
+  // Mild 4-level quantization keeps bilinear GPU normals spotless while cutting PNG size ~45%
+  const q4 = v => clamp(Math.round(v / 4) * 4);
+  const geomOut = new Uint8Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    geomOut[i * 4] = q4((nxArr[i] * 0.5 + 0.5) * 255);
+    geomOut[i * 4 + 1] = q4((nyArr[i] * 0.5 + 0.5) * 255);
+    geomOut[i * 4 + 2] = q4(smoothH[i] * 255);
+    geomOut[i * 4 + 3] = q4(smoothAO[i] * 255);
+  }
+
+  // =========================================================================
+  // 4. Foreground Flowerbed Strip for 1.16x Parallax (scene-foreground.png)
+  // Bottom-up connected-component BFS keeps ONLY true foliage/flowers attached
+  // to the foreground flowerbed, eliminating 100% of floating sidewalk specks!
+  // =========================================================================
+  const fgStartY = Math.floor(820 / WORLD_H * H);
+  const fgH = H - fgStartY;
+  const fgCand = new Uint8Array(W * fgH);
+  const fgKeep = new Uint8Array(W * fgH);
+  const fgQ = new Int32Array(W * fgH);
+  let fHead = 0, fTail = 0;
+
+  for (let fy = 0; fy < fgH; fy++) {
+    const y = fgStartY + fy;
+    const wy = toWorldY(y);
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 4;
+      const r = comp[idx], g = comp[idx + 1], b = comp[idx + 2];
+      const { h, s, v } = rgbToHsv(r, g, b);
+      const fi = fy * W + x;
+      if (wy >= 878) {
+        fgCand[fi] = 1;
+        fgKeep[fi] = 1;
+        fgQ[fTail++] = fi;
+      } else {
+        const isGreenLeaf = h >= 58 && h <= 165 && s >= 0.16;
+        const isFlowerPetal = ((h >= 8 && h <= 58 && s >= 0.42 && v >= 0.55) || ((h >= 325 || h <= 14) && s >= 0.34));
+        const isDarkOutline = v < 0.34 && wy >= 838;
+        if (isGreenLeaf || isFlowerPetal || isDarkOutline) fgCand[fi] = 1;
+      }
+    }
+  }
+  const fDirs = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
+  while (fHead < fTail) {
+    const fi = fgQ[fHead++];
+    const fx = fi % W, fy = (fi - fx) / W;
+    for (const d of fDirs) {
+      const nfi = fi + d;
+      if (nfi < 0 || nfi >= W * fgH || fgKeep[nfi] || !fgCand[nfi]) continue;
+      const nfx = nfi % W;
+      if (Math.abs(nfx - fx) > 1) continue;
+      fgKeep[nfi] = 1;
+      fgQ[fTail++] = nfi;
+    }
+  }
+
+  const fgOut = new Uint8Array(W * fgH * 4);
+  for (let fy = 0; fy < fgH; fy++) {
+    const y = fgStartY + fy;
+    const wy = toWorldY(y);
+    for (let x = 0; x < W; x++) {
+      const fi = fy * W + x;
+      const di = fi * 4;
+      if (!fgKeep[fi]) continue;
+      const idx = (y * W + x) * 4;
+      fgOut[di] = comp[idx];
+      fgOut[di + 1] = comp[idx + 1];
+      fgOut[di + 2] = comp[idx + 2];
+      fgOut[di + 3] = clamp((wy >= 878 ? 1.0 : smoothstep(822, 834, wy)) * 255);
+    }
   }
 
   await mkdir(dirname(outPath), { recursive: true });
-  const png = encodePNG(W, H, out);
-  await writeFile(outPath, png);
+  const lightPng = encodePNG(W, H, lightOut);
+  const geomPng = encodePNG(W, H, geomOut);
+  const fgPng = encodePNG(W, fgH, fgOut);
+  await Promise.all([
+    writeFile(outPath, lightPng),
+    writeFile(geomPath, geomPng),
+    writeFile(fgPath, fgPng),
+  ]);
 
-  if (previewPath) {
-    // Generate visual debug preview: darkened scene with blue sky overlay, bright amber warm glow, bright cyan tech glow
-    const prev = new Uint8Array(W * H * 4);
+  if (previewDir) {
+    await mkdir(previewDir, { recursive: true });
+    // Preview 1: Normal map visualization (R=nx, G=ny, B=nz)
+    const normPrev = new Uint8Array(W * H * 4);
+    const aoPrev = new Uint8Array(W * H * 4);
     for (let i = 0; i < W * H; i++) {
       const o = i * 4;
-      const sk = skySmooth[i], wm = warm[i], tc = tech[i];
-      let r = comp[o] * 0.28, g = comp[o + 1] * 0.30, b = comp[o + 2] * 0.42;
-      r = r * (1 - sk) + 18 * sk;
-      g = g * (1 - sk) + 34 * sk;
-      b = b * (1 - sk) + 86 * sk;
-      r += wm * 245 + tc * 20;
-      g += wm * 175 + tc * 210;
-      b += wm * 65 + tc * 255;
-      prev[o] = clamp(r); prev[o + 1] = clamp(g); prev[o + 2] = clamp(b); prev[o + 3] = 255;
+      const nx = nxArr[i], ny = nyArr[i];
+      const nz = Math.sqrt(Math.max(0.05, 1 - Math.min(0.95, nx * nx + ny * ny)));
+      normPrev[o] = clamp((nx * 0.5 + 0.5) * 255);
+      normPrev[o + 1] = clamp((ny * 0.5 + 0.5) * 255);
+      normPrev[o + 2] = clamp((nz * 0.5 + 0.5) * 255);
+      normPrev[o + 3] = 255;
+
+      // Preview 2: Depth + AO visualization
+      const h = smoothH[i], ao = smoothAO[i];
+      aoPrev[o] = clamp(h * ao * 255);
+      aoPrev[o + 1] = clamp(ao * 255);
+      aoPrev[o + 2] = clamp((1 - h) * 180 * ao);
+      aoPrev[o + 3] = 255;
     }
-    await mkdir(dirname(previewPath), { recursive: true });
-    await writeFile(previewPath, encodePNG(W, H, prev));
+    await Promise.all([
+      writeFile(`${previewDir}/normal-preview.png`, encodePNG(W, H, normPrev)),
+      writeFile(`${previewDir}/depth-ao-preview.png`, encodePNG(W, H, aoPrev)),
+      writeFile(`${previewDir}/foreground-preview.png`, fgPng),
+    ]);
   }
 
-  return { width: W, height: H, bytes: png.length };
+  return {
+    width: W,
+    height: H,
+    lightBytes: lightPng.length,
+    geomBytes: geomPng.length,
+    fgBytes: fgPng.length,
+    fgHeight: fgH,
+  };
 }
 
 if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('build-light-masks.mjs')) {
-  const preview = process.argv[2] || null;
-  const info = await generateLightMask({ previewPath: preview });
-  console.log(`Generated public/assets/scene-light-mask.png (${info.width}x${info.height}, ${info.bytes} bytes)`);
+  const previewDir = process.argv[2] || null;
+  const info = await generateLightMask({ previewDir });
+  console.log(`Generated masks (${info.width}x${info.height}):`);
+  console.log(`  scene-light-mask.png: ${info.lightBytes} bytes`);
+  console.log(`  scene-geom-mask.png:  ${info.geomBytes} bytes`);
+  console.log(`  scene-foreground.png: ${info.fgBytes} bytes (${info.width}x${info.fgHeight})`);
 }
