@@ -533,12 +533,27 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
     }
    }
   }
+  function drawGroundWeather(weather,t){
+   if(weather==='snow'){
+    // Soft, scattered snow drifts resting on the stone curb (drawn behind characters & lit by WebGL2)
+    for(let i=0;i<26;i++){
+     const x=(i*113+34)%WORLD_WIDTH,w=16+(i*19%26),h=4+(i%3);
+     const y=724+(i*7%8);
+     r(x,y,w,h,'#f2f8ff68');
+     r(x+4,y-2,Math.max(6,w-10),2,'#ffffff52');
+    }
+   }else if(weather==='rain'){
+    const step=reduced?0:t;
+    for(let i=0;i<24;i++){
+     const rx=(i*123+65)%WORLD_WIDTH,ry=760+(i*37)%90,phase=reduced?1:Math.floor((step/160+i)%4);
+     if(phase<3)r(rx-phase*3,ry,6+phase*6,2,'#e5f4ff66');
+    }
+   }
+  }
   function drawWeather(targetCtx,weather,timeSlot,t,applyWash=true){
    if(weather==='cloudy'){if(applyWash)rect(targetCtx,0,0,WORLD_WIDTH,WORLD_HEIGHT,timeSlot===2?'#141e3322':'#9eb4c724');return;}
    if(weather==='snow'){
     if(applyWash)rect(targetCtx,0,0,WORLD_WIDTH,WORLD_HEIGHT,timeSlot===2?'#15254224':'#dfeefb1c');
-    for(let x=0;x<WORLD_WIDTH;x+=28){const w=14+(x*13%14),h=3+(x*7%4);rect(targetCtx,x,723,w,h,'#f5faffb8');}
-    for(let x=18;x<WORLD_WIDTH;x+=76)rect(targetCtx,x,886+(x%18),18+(x%12),4,'#f5faff99');
     const step=reduced?0:t;
     for(let i=0;i<115;i++){
      const layer=i%3,size=layer===0?6:layer===1?4:3;
@@ -558,10 +573,6 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
      const x=((i*211+31-step*0.14)%WORLD_WIDTH+WORLD_WIDTH)%WORLD_WIDTH;
      const y=((i*89+step*0.52)%WORLD_HEIGHT);
      rect(targetCtx,x,y,2,14,'#d8eeff88');rect(targetCtx,x-1,y+12,2,6,'#d8eeff55');
-    }
-    for(let i=0;i<24;i++){
-     const rx=(i*123+65)%WORLD_WIDTH,ry=760+(i*37)%90,phase=reduced?1:Math.floor((step/160+i)%4);
-     if(phase<3)rect(targetCtx,rx-phase*3,ry,6+phase*6,2,'#e5f4ff66');
     }
     return;
    }
@@ -601,6 +612,7 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   lighting.parallax=!reduced;
   lastLighting=lighting;
 
+  drawGroundWeather(atmosphere.weather,t);
   drawFestivalProps(atmosphere.festival,s.timeSlot,t);
   const actors=getSceneActors(s,t,reduced);
   for(const actor of actors){
