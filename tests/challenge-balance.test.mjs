@@ -38,6 +38,33 @@ test('daily costs, recoverable shortage, controlled quality and exact 30-day exp
  let end=s;while(!end.gameOver)end=day(end);assert.equal(end.day,30);assert.equal(end.members<=60,true);
  const last=day({...s,serverDaysRemaining:1,serverPeriodsRemaining:3});assert.equal(last.cash,s.cash);assert.equal(last.mood,s.mood);
 });
+
+test('paying more maintenance preserves more organic arrivals without bypassing registration',()=>{
+ const base={...createChallengeGame('维护',20261110),members:300,serverId:'town',mood:100,content:100,timeSlot:2};
+ const next=(cash,registration='open')=>act({...base,cash,registration},{type:'tick',periods:1});
+ assert.equal(summarize(base).maintenanceCost,93);
+ const days=[next(0),next(47),next(93)];
+ assert.deepEqual(days.map(s=>s.members),[308,312,316]);
+ assert.deepEqual(days.map(s=>s.cash),[0,0,0]);
+ assert.deepEqual(days.map(s=>s.mood),[96,96,99]);
+ assert.ok(days[0].logs.some(entry=>entry.text.includes('自然招新效率 50%')));
+ assert.equal(next(0,'closed').members,300);
+ assert.equal(next(0,'invite').members,302);
+});
+
+test('first sponsor boost ends after the second payout and respects existing patrons and the cap',()=>{
+ const settle=(day,members,patrons=0)=>act({
+  ...createChallengeGame('首位赞助',101),members,patrons,mood:100,content:100,registration:'closed',
+  timeSlot:2,day,nextEventDay:day+1,nextWorldEventDay:24
+ },{type:'tick',periods:1});
+ const early=settle(13,20);
+ assert.equal(early.patrons,1);
+ assert.equal(early.pendingSponsors.length,1);
+ assert.equal(early.pendingSponsors[0].amount,100);
+ assert.equal(settle(14,20).patrons,0);
+ assert.equal(settle(13,19).patrons,0);
+ assert.equal(settle(13,40,1).patrons,1);
+});
 test('unhandled trouble has a two-day grace, free resolution prevents pressure, low quality loses members',()=>{
  const def=EVENTS.find(v=>v.id==='troublemaker');const s={...createChallengeGame(),day:1,nextEventDay:5,members:60,registration:'closed',events:[{id:'event-character-1',kind:def.id,category:def.category,createdDay:1,expiresDay:7,title:def.title,description:def.description,options:structuredClone(def.options)}]};
  assert.ok(validateState(s));const first=day(s),second=day(first);assert.equal(first.mood,74);assert.equal(second.mood,71);

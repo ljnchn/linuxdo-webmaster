@@ -149,6 +149,60 @@ test('draw previews state admission limits once and do not incorrectly disable i
   }
 });
 
+test('delayed projects show the admission ceiling and use the slots left after natural growth', () => {
+  const s = ready({ members: 55 });
+  const draw = cards(show(s, 'benefits').html).find(card => card.id === 'benefits-badge-draw');
+  assert.match(draw.html, /预计入站 2 位佬友（上限）/);
+  assert.match(draw.html, /完成日先自然增长，再按注册名额和空位结算/);
+  let state = engine.applyAction(s, { type: 'activity', activityId: draw.id });
+  while (state.day < 2) state = engine.applyAction(state, { type: 'tick', periods: 1 });
+  assert.equal(state.members, 60);
+  assert.match(state.logs.at(-1).text, /实际入站 0 位佬友/);
+});
+
+test('lease warnings include same-day expiry before starting and disappear after renewing in progress', () => {
+  const s = ready({ serverDaysRemaining: 2, serverPeriodsRemaining: 6 });
+  const choices = cards(show(s, 'benefits').html);
+  const draw = choices.find(card => card.id === 'benefits-badge-draw');
+  assert.match(draw.html, /续租/);
+  assert.equal(draw.disabled, false);
+  assert.doesNotMatch(choices.find(card => card.id === 'benefits-free-list').html, /续租/);
+  const started = engine.applyAction(s, { type: 'activity', activityId: draw.id });
+  assert.match(show(started, 'benefits').html, /续租/);
+  const renewed = engine.applyAction(started, { type: 'renew', months: 1 });
+  assert.doesNotMatch(show(renewed, 'benefits').html, /续租/);
+});
+
+test('activity panels offer just one relevant shortcut, prioritizing expiry over recruitment', () => {
+  const shortcuts = s => [...show(s, 'benefits').html.matchAll(/data-action="(servers|registration)"/g)].map(link => link[1]);
+  const s = ready({ registration: 'closed', serverDaysRemaining: 2, serverPeriodsRemaining: 6 });
+  assert.deepEqual(shortcuts(s), ['servers']);
+  const started = engine.applyAction(s, { type: 'activity', activityId: 'benefits-badge-draw' });
+  assert.deepEqual(shortcuts(started), ['servers']);
+  const renewed = engine.applyAction(started, { type: 'renew', months: 1 });
+  assert.deepEqual(shortcuts(renewed), ['registration']);
+  const opened = engine.applyAction(renewed, { type: 'registration', value: 'open' });
+  assert.deepEqual(shortcuts(opened), []);
+  assert.deepEqual(opened.life.projects, started.life.projects);
+  assert.deepEqual(shortcuts(ready({ members: 60 })), ['servers']);
+  assert.deepEqual(shortcuts(ready({ registration: 'invite', admissionsToday: 2 })), ['registration']);
+  assert.deepEqual(shortcuts(ready({ members: 20, communityLevel: 2, registration: 'closed' })), []);
+  assert.deepEqual(shortcuts(ready({ members: 60, cash: 0 })), []);
+  const early = show(ready({ members: 60, communityLevel: 4 }), 'benefits').html;
+  assert.equal([...early.matchAll(/服务器容量已满/g)].length, 1, 'locked activities keep the maximum without repeating the current gate');
+  assert.match(early, /最多迎接 80 位佬友/);
+});
+
+test('instant activities show the actual quality gain before and after completion', () => {
+  const s = ready({ mood: 99, content: 100 });
+  const card = cards(show(s, 'benefits').html).find(item => item.id === 'benefits-free-list');
+  assert.match(card.html, /氛围 \+1 · 内容已满/);
+  const next = engine.applyAction(s, { type: 'activity', activityId: card.id });
+  assert.equal(next.mood, 100);
+  assert.equal(next.content, 100);
+  assert.match(next.logs.at(-1).text, /氛围 \+1，内容已满/);
+});
+
 test('all eight UI activities use the canonical action, preserve elapsed time, and save the complete updated local run', async () => {
   for (const definition of engine.BUILDING_ACTIVITIES) {
     const initial = ready(), h = harness(initial);

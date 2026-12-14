@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {ROOM_LAYOUT,createWorld,getSceneActors,getCommunityActors,WORLD_WIDTH,WORLD_HEIGHT} from '../src/world.mjs';
 import {computeDayTime} from '../src/world-gl.mjs';
-import{createGame}from'../src/engine.mjs';
+import {createGame,createChallengeGame,applyAction} from '../src/engine.mjs';
 const names=['开发调优','国产替代','资源荟萃','文档共建','非我莫属','读书成诗','前沿快讯','网络记忆','福利羊毛','搞七捻三','虫洞广场','运营反馈'];
 test('Side view preserves twelve verified community names and one flat world',()=>{assert.deepEqual(ROOM_LAYOUT.map(r=>r.name),names);assert.equal(new Set(ROOM_LAYOUT.map(r=>r.id)).size,12);assert.equal(WORLD_WIDTH,2823);assert.equal(WORLD_HEIGHT,941);});
 test('Art rendering is inert, zero-member start is respected, reduced motion and cleanup work',()=>{const media={matches:true,addEventListener(t,f){this.listener=f},removeEventListener(t,f){assert.equal(f,this.listener);this.listener=null}};const originals={matchMedia:globalThis.matchMedia,requestAnimationFrame:globalThis.requestAnimationFrame,cancelAnimationFrame:globalThis.cancelAnimationFrame};let scheduled=0,cancelled=0,draws=0;globalThis.matchMedia=()=>media;globalThis.requestAnimationFrame=()=>++scheduled;globalThis.cancelAnimationFrame=()=>cancelled++;const ctx=new Proxy({},{get(t,p){return t[p]||(()=>draws++)},set(t,p,v){t[p]=v;return true}});const handlers=new Map();const canvas={style:{},getContext:()=>ctx,getBoundingClientRect:()=>({left:0,top:0,width:WORLD_WIDTH,height:WORLD_HEIGHT}),addEventListener:(n,f)=>handlers.set(n,f),removeEventListener:(n,f)=>{assert.equal(handlers.get(n),f);handlers.delete(n)}};const state=createGame(),before=structuredClone(state),visits=[];try{const world=createWorld(canvas,()=>state,(action,name)=>visits.push({action,name}));assert.ok(draws>10);assert.equal(state.members,0);assert.equal(scheduled,0);handlers.get('click')({clientX:1200,clientY:600});assert.deepEqual(visits,[{action:'server',name:'开发调优'}]);world.redraw();assert.deepEqual(state,before);for(const timeSlot of[0,1,2]){state.timeSlot=timeSlot;const copy=structuredClone(state);world.redraw();assert.deepEqual(state,copy);}media.matches=false;media.listener();assert.equal(scheduled,1);world.destroy();assert.equal(handlers.size,0);assert.equal(media.listener,null);assert.ok(cancelled>=2);}finally{Object.assign(globalThis,originals)}});
@@ -49,6 +49,49 @@ test('Residents do not teleport when events spawn or resolve, and stationary act
  assert.equal(host.facing,0);
  const leadStaff=frame.find(a=>a.id==='staff:benefits:0');
  assert.equal(leadStaff.moving,false,'stationary lead staff does not march in place');
+});
+
+test('occupied counters and residents retain clear walking and interaction space during events',()=>{
+ let state={...createChallengeGame('街区',919),members:1500,serverId:'city',cash:10000};
+ const idle=state;
+ for(const activityId of ['benefits-badge-draw','resources-repository']){
+  state=applyAction(state,{type:'activity',activityId});
+ }
+ for(let i=0;i<3;i++)state=applyAction(state,{type:'tick',periods:1});
+ for(const s of [idle,state]){
+  for(let t=0;t<24000;t+=100){
+   const actors=getSceneActors(s,t);
+   for(const actor of actors){
+    if(actor.role==='member')assert.ok(actor.x>=12&&actor.x+60<=WORLD_WIDTH);
+    if(!actor.lead&&actor.role!=='resident')continue;
+    for(const other of actors){
+     if(other===actor||Math.abs(actor.y-other.y)>90)continue;
+     assert.ok(Math.abs(actor.x-other.x)>=56,`${actor.id} and ${other.id} at ${t}ms`);
+    }
+   }
+  }
+ }
+});
+
+test('a walking cycle alternates strides, plants both feet on pauses and has a stable reduced pose',()=>{
+ const s={...createGame(),members:1};
+ const steps=Array.from({length:300},(_,i)=>getCommunityActors(s,i*20)[0]);
+ for(const direction of [-1,1]){
+  const moving=steps.filter(a=>a.facing===direction);
+  assert.ok(moving.some(a=>a.stride>.8)&&moving.some(a=>a.stride<-.8));
+ }
+ assert.ok(steps.some(a=>!a.moving));
+ assert.ok(steps.filter(a=>!a.moving).every(a=>a.stride===0));
+ assert.deepEqual(getSceneActors(s,0,true),getSceneActors(s,4200,true));
+});
+
+test('large communities retain ordinary walkers and the end scene stops their patrols',()=>{
+ const busy={...createGame(),members:5000,patrons:250};
+ const members=getCommunityActors(busy,1000);
+ const patrons=members.filter(person=>person.patron);
+ assert.ok(patrons.length>0&&patrons.length<members.length);
+ const ended={...busy,gameOver:true};
+ assert.deepEqual(getSceneActors(ended,0),getSceneActors(ended,9000));
 });
 
 test('computeDayTime maps three game periods continuously from dawn to deep night',()=>{

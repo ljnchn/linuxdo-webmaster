@@ -359,6 +359,7 @@ export const CHALLENGE = Object.freeze({
   maintenanceBase: Object.freeze({nest:1,block:4,town:12,city:35,metro:90,region:220,global:520,space:950}),
   maintenancePerMember: Object.freeze({nest:.20,block:.24,town:.27,city:.30,metro:.29,region:.27,global:.25,space:.23}), lowQuality:35, troubleGraceDays:2,
   launchBudget:720,
+  firstPatronRate:.65,patronRate:.45,minimumGrowthFactor:.5,
   strategies:Object.freeze({balanced:Object.freeze({mood:-1,content:-1,growth:1}),growth:Object.freeze({mood:-2,content:-2,growth:1.5}),content:Object.freeze({mood:-1,content:2,growth:.8}),care:Object.freeze({mood:2,content:-1,growth:.65})}),
 });
 const isChallenge=s=>s.difficulty==='challenge';
@@ -369,25 +370,40 @@ const validSlogan=s=>typeof s==='string'&&s.length<=40;
 function random(s) { let x=s.rngState>>>0; x^=x<<13; x^=x>>>17; x^=x<<5; s.rngState=x>>>0; return s.rngState/4294967296; }
 function log(s,text,kind='info') { s.logs.push({id:`log-${s.revision+1}-${s.day}-${s.timeSlot}-${s.logs.length}-${s.rngState}`,day:s.day,text,kind});s.logs=s.logs.slice(-30); }
 function capPatrons(s) { s.patrons=Math.min(s.patrons,patronCap(s)); }
+function admissionSlots(s) {
+  const quota=s.registration==='closed'?0:s.registration==='invite'?Math.max(0,RULES.inviteDailyLimit-s.admissionsToday):MAX;
+  return {quota,capacity:(serverFor(s).capacity??MAX)-s.members};
+}
 function admit(s,count) {
-  if (count<=0 || s.registration==='closed') return 0;
-  const quota=s.registration==='invite'?Math.max(0,RULES.inviteDailyLimit-s.admissionsToday):MAX;
-  const accepted=Math.max(0,Math.min(count,quota,(serverFor(s).capacity??MAX)-s.members));
+  if (count<=0) return 0;
+  const {quota,capacity}=admissionSlots(s);
+  const accepted=Math.max(0,Math.min(count,quota,capacity));
   s.members+=accepted;s.admissionsToday+=accepted;return accepted;
 }
-function activityAdmissions(s,count) {
-  // Reuse the same admission gate for forecasts and execution. The preview only
-  // changes scalar fields on this detached object, never the player's save.
-  const accepted=admit({...s},count),reasons=[];
+function admissionLimits(s,count) {
+  const reasons=[];
+  let admissionAction='';
   if(count>0){
-    if(s.registration==='closed')reasons.push({code:'registration_closed',text:'当前关闭注册，暂停所有新增佬友入站'});
-    else {
-      const quota=Math.max(0,RULES.inviteDailyLimit-s.admissionsToday),capacity=(serverFor(s).capacity??MAX)-s.members;
-      if(s.registration==='invite'&&quota<count)reasons.push({code:'invite_quota',text:quota===0?'今日邀请名额已用完':`今日邀请名额仅剩 ${quota} 位`});
-      if(capacity<count)reasons.push({code:'capacity',text:capacity===0?'服务器容量已满':`服务器仅剩 ${capacity} 个空位`});
-    }
+    const {quota,capacity}=admissionSlots(s);
+    if(s.registration==='closed')reasons.push({code:'registration_closed',text:'当前关闭注册'});
+    else if(quota<count)reasons.push({code:'invite_quota',text:quota===0?'今日邀请名额已用完':`今日邀请名额仅剩 ${quota} 位`});
+    if(capacity<count)reasons.push({code:'capacity',text:capacity===0?'服务器容量已满':`服务器仅剩 ${capacity} 个空位`});
+    if(reasons.length)admissionAction=capacity<=quota?'servers':'registration';
   }
-  return {expectedMembers:accepted,admissionReasons:reasons,admissionNote:count>0?`预计入站 ${accepted} 位佬友${reasons.length?`；${reasons.map(v=>v.text).join('；')}`:''}。`:''};
+  return {admissionReasons:reasons,admissionAction};
+}
+function activityAdmissions(s,count,duration) {
+  const accepted=admit({...s},count),gate=admissionLimits(s,count);
+  const limits=gate.admissionReasons.map(v=>v.text).join('，');
+  const preview=`预计入站 ${accepted} 位佬友`;
+  const admissionNote=!count?'':duration
+    ?`当前${preview}（${limits?`${limits}，最多 ${count} 位`:'上限'}）。完成日先自然增长，再按注册名额和空位结算。`
+    :preview+(limits?`（${limits}）`:'')+'。';
+  return {expectedMembers:accepted,...gate,admissionNote};
+}
+function activityLeaseWarning(s,days) {
+  return !s.gameOver&&days>0&&s.serverDaysRemaining!==null&&s.serverDaysRemaining<=days
+    ?'请及时续租，否则活动完成前服务器将到期。':'';
 }
 /** A read-only snapshot. expectedMembers forecasts admission gates, independently
  * of canRun; blockedReason explains why an activity itself cannot run. */
@@ -400,15 +416,21 @@ export function activityStatus(s,building) {
   const remainingDays=nextAvailableDay===null?0:Math.max(0,nextAvailableDay-s.day);
   const project=lifeOf(s).projects[building],duration=project?PROJECT_DAYS[project.activityId]:0;
   const ongoing=project?{...project,name:BUILDING_ACTIVITIES.find(a=>a.id===project.activityId).name,stage:s.gameOver?'已中止':s.day===project.startedDay?'筹备中':'举办中',remainingDays:Math.max(0,project.startedDay+duration-s.day),duration}:null;
+  if(ongoing)ongoing.leaseWarning=activityLeaseWarning(s,ongoing.remainingDays);
   const blockedReason=s.gameOver?'服务器已到期，本局结束。请重新开始。':!unlocked?`${ACTIVITY_BUILDINGS[building]}在社区 Lv.${requiredLevel} 开放，需要达到 ${requiredMembers} 位佬友。`:s.members<1?'至少需要 1 位佬友才能开展活动。':remainingDays>0?`${ACTIVITY_BUILDINGS[building]}还需等待 ${remainingDays} 个游戏日，第 ${nextAvailableDay+1} 天可再次开展活动。`:null;
   const activities=BUILDING_ACTIVITIES.filter(v=>v.building===building).map(activity=>{
     const activityUnlocked=progress.level>=activity.requiredLevel;
-    const benefit=activityBenefits(s,activity);
+    const benefit=activityBenefits(s,activity),durationDays=PROJECT_DAYS[activity.id]||0;
     const reason=blockedReason||(!activityUnlocked?`社区 Lv.${activity.requiredLevel} 解锁，需要达到 ${COMMUNITY_LEVELS[activity.requiredLevel-1].members} 位佬友。`:s.cash<benefit.cost?`刀不够了：需要 ${benefit.cost}，当前 ${s.cash}。`:null);
-    return {...activity,...benefit,durationDays:PROJECT_DAYS[activity.id]||0,unlocked:activityUnlocked,canRun:!reason,blockedReason:reason,...activityAdmissions(s,benefit.rewards.members)};
+    return {...activity,...benefit,durationDays,unlocked:activityUnlocked,canRun:!reason,blockedReason:reason,
+      qualityNote:durationDays?'':applyQuality({...s},benefit.rewards).join(' · '),
+      leaseWarning:reason?'':activityLeaseWarning(s,durationDays),...activityAdmissions(s,benefit.rewards.members,durationDays)};
   });
   const mentors=RESIDENTS.filter(person=>person.building===building&&isMentor(lifeOf(s).stories[person.id]));
-  return {building,mentors,level:progress.level,unlocked,requiredLevel,requiredMembers,project:ongoing,mastery:buildingMastery(s,building),cooldownDays:RULES.buildingActivityCooldownDays,lastUsedDay,nextAvailableDay,remainingDays,canRun:activities.some(v=>v.canRun),blockedReason,activities};
+  const leaseAtRisk=ongoing?.leaseWarning||activities.some(a=>a.leaseWarning);
+  const limited=activities.find(a=>a.admissionAction&&(a.canRun||a.id===ongoing?.activityId));
+  const remedy=s.gameOver?'':leaseAtRisk?'servers':limited?.admissionAction||'';
+  return {building,mentors,level:progress.level,unlocked,requiredLevel,requiredMembers,project:ongoing,remedy,mastery:buildingMastery(s,building),cooldownDays:RULES.buildingActivityCooldownDays,lastUsedDay,nextAvailableDay,remainingDays,canRun:activities.some(v=>v.canRun),blockedReason,activities};
 }
 function expire(s) {
   const previous=s.pendingSponsors.length;
@@ -486,7 +508,8 @@ export function summarize(s) {
   const challenge=isChallenge(s),pressureHints=[];
   if(challenge){
     pressureHints.push(`维护 ${maintenanceCost(s)} 刀/天，新增佬友次日起计费。`);
-    if(s.cash<maintenanceCost(s)*7)pressureHints.push('余额不足七天维护费；及时领取赞助，减少付费活动或换用更小服务器。');
+    if(s.cash<maintenanceCost(s))pressureHints.push('余额不足明天的维护费，氛围会下降，自然招新会放慢。');
+    else if(s.cash<maintenanceCost(s)*7)pressureHints.push('余额不足七天维护费，记得领取赞助。');
     if(s.mood<45)pressureHints.push('氛围偏低：切换友善维护，及时调解争论。');
     if(s.content<45)pressureHints.push('内容偏低：切换深耕内容，处理文章和世界事件。');
     if(s.events.some(e=>e.kind==='troublemaker'))pressureHints.push('捣乱事件出现满两天后，每个未处理事件每天氛围 -2；可免费调解。');
@@ -500,12 +523,22 @@ export function operatingForecast(s,serverId=s.serverId){
  const maintenance=maintenanceCost({...s,serverId}),rent=server.rent/RULES.daysPerMonth,income=s.patrons*RULES.sponsorAmount/RULES.sponsorCycleDays;
  return {maintenance,rent,income,net:income-maintenance-rent,nextSponsorDay:(Math.floor(s.day/RULES.sponsorCycleDays)+1)*RULES.sponsorCycleDays,pending:s.pendingSponsors.reduce((n,v)=>n+v.amount,0)};
 }
+function applyQuality(s,rewards){
+ const details=[];
+ for(const [key,label] of [['mood','氛围'],['content','内容']]){
+  if(!rewards[key])continue;
+  const change=clamp(s[key]+rewards[key],0,100)-s[key];
+  s[key]+=change;
+  details.push(change?`${label} ${change>0?'+':''}${change}`:`${label}${rewards[key]>0?'已满':'已为 0'}`);
+ }
+ return details;
+}
 function completeActivity(s,definition){
  const rewards=activityBenefits(s,definition).rewards,accepted=admit(s,rewards.members);
- s.mood=clamp(s.mood+rewards.mood,0,100);s.content=clamp(s.content+rewards.content,0,100);
+ const details=applyQuality(s,rewards);
  s.life??=lifeOf(s);s.life.completed[definition.id]=Math.min(MAX,(s.life.completed[definition.id]||0)+1);
- const admission=rewards.members>0?`，实际入站 ${accepted} 位佬友`:'';
- log(s,`${definition.name}已完成${admission}。`,'success');
+ if(rewards.members>0)details.unshift(`实际入站 ${accepted} 位佬友`);
+ log(s,`${definition.name}已完成，${details.join('，')}。`,'success');
 }
 function settleLife(s){
  for(const [building,project] of Object.entries(lifeOf(s).projects))if(s.day>=project.startedDay+PROJECT_DAYS[project.activityId]){
@@ -522,7 +555,7 @@ function addEvent(s,def) {
 }
 // The save holds the trusted base option. Quote turnout and budget at the
 // community's earned level, so changing servers cannot discount a pending event.
-export function eventChoice(s,option){
+function scaledEventChoice(s,option){
   const level=communityProgress(s).level;
   const scale=level>=13?32:level>=12?16:level>=11?8:level>=9?4:level>=7?2:1;
   if(scale===1)return option;
@@ -538,12 +571,48 @@ export function eventChoice(s,option){
   ].filter(Boolean).join(' · ');
   return {...option,cost,rewards,description};
 }
+// The preview runs this same settlement on a shallow copy. Only scalar stats
+// change here, never the saved option, event list, clock or random sequence.
+function grantEventRewards(s,op){
+  const r=op.rewards,{members,patrons,mood,content}=s;
+  const patronLimit=r.patrons&&patrons+r.patrons>Math.floor((members+r.members)*RULES.patronRatio);
+  s.cash+=r.cash-op.cost;
+  if(r.members>0&&!patronLimit){
+    if(admit(s,r.members)===r.members)s.patrons+=r.patrons;
+  }else if(r.members<0)s.members=Math.max(0,members+r.members);
+  const details=applyQuality(s,r);
+  capPatrons(s);
+  const joined=s.members-members,backers=s.patrons-patrons;
+  const admission=r.members>0?`实际入站 ${joined} 位佬友`:'';
+  if(joined===r.members&&backers===r.patrons&&s.mood===mood+r.mood&&s.content===content+r.content)
+    return {notice:'',summary:admission};
+  if(admission)details.unshift(admission);
+  if(r.members<0)details.unshift(`减少 ${-joined} 位佬友`);
+  if(patronLimit)details.push('已达赞助者上限');
+  if(backers<0)details.push(`赞助者减少 ${-backers} 位`);
+  const noGain=op.cost&&!r.cash&&joined<=0&&s.mood<=mood&&s.content<=content;
+  const notice=noGain?`本次无新增收益，仍扣 ${op.cost} 刀`:`当前${details.join('，')}`;
+  const cash=r.cash-op.cost;
+  if(cash)details.push(`${cash>0?'入账':'花费'} ${Math.abs(cash)} 刀`);
+  return {notice,summary:details.join('，'),admissionLimited:r.members>joined&&!patronLimit};
+}
+export function eventChoice(s,option){
+  const quote=scaledEventChoice(s,option);
+  const {notice,admissionLimited}=grantEventRewards({...s},quote);
+  if(!notice)return quote;
+  return admissionLimited?{...quote,notice,...admissionLimits(s,quote.rewards.members)}:{...quote,notice};
+}
 function settleDay(s) {
   s.admissionsToday=0;
   const challenge=isChallenge(s);
+  let service=1;
   if(challenge){
     const cost=maintenanceCost(s),paid=Math.min(s.cash,cost);s.cash-=paid;
-    if(paid<cost){s.mood=clamp(s.mood-3,0,100);log(s,`维护费 ${cost} 刀，只付得起 ${paid}；服务打了折扣，氛围 -3。`,'warning');}
+    if(paid<cost){
+      service=CHALLENGE.minimumGrowthFactor+(1-CHALLENGE.minimumGrowthFactor)*paid/cost;
+      s.mood=clamp(s.mood-3,0,100);
+      log(s,`维护费 ${cost} 刀，实付 ${paid} 刀。氛围 -3，今日自然招新效率 ${Math.floor(service*100)}%。`,'warning');
+    }
     const trouble=s.events.filter(e=>e.kind==='troublemaker'&&s.day-e.createdDay>=CHALLENGE.troubleGraceDays).length;
     if(trouble){s.mood=clamp(s.mood-trouble*2,0,100);log(s,'未处理的争论影响氛围，请及时免费调解。','warning');}
     const low=Math.min(s.mood,s.content);
@@ -555,7 +624,8 @@ function settleDay(s) {
   const growth=Math.max(1,Math.floor((2+random(s)*4)*(.65+quality)*(challenge?CHALLENGE.strategies[s.strategy].growth:(s.strategy==='growth'?1.4:s.strategy==='content'?.7:1))*(challenge?(.35+.65*quality)*reach:s.members>1500?reach:1)));
   const specialty=lifeOf(s).specialty;
   const welcomeBonus=specialty==='welcome'?Math.min(50,1+Math.floor(s.members/500)):0;
-  const admitted=admit(s,growth+welcomeBonus);
+  // Underfunding slows organic arrivals, without blocking recovery or paid event rewards.
+  const admitted=admit(s,Math.max(1,Math.floor((growth+welcomeBonus)*service)));
   s.mood=clamp(s.mood+(challenge?CHALLENGE.strategies[s.strategy].mood:(s.strategy==='growth'?-1:1)),0,100);
   s.content=clamp(s.content+(challenge?CHALLENGE.strategies[s.strategy].content:(s.strategy==='content'?3:s.strategy==='growth'?-1:1)),0,100);
   if(specialty==='knowledge')s.content=clamp(s.content+1,0,100);
@@ -563,7 +633,9 @@ function settleDay(s) {
   capPatrons(s);
   // Classic: a new arrival may be a patron. Challenge: an existing member may also
   // become a patron, so a full server cannot permanently lock out sponsorship.
-  if((challenge?s.members>0:admitted>0)&&s.patrons<patronCap(s)&&random(s)<(challenge?.45*quality:.65))s.patrons+=Math.min(patronCap(s)-s.patrons,challenge?1+Math.floor(s.members/150):1);
+  const firstBacker=s.day<=2*RULES.sponsorCycleDays&&s.patrons===0;
+  const patronChance=challenge?(firstBacker?CHALLENGE.firstPatronRate:CHALLENGE.patronRate)*quality:.65;
+  if((challenge?s.members>0:admitted>0)&&s.patrons<patronCap(s)&&random(s)<patronChance)s.patrons+=Math.min(patronCap(s)-s.patrons,challenge?1+Math.floor(s.members/150):1);
   if(s.day%RULES.sponsorCycleDays===0&&s.patrons) {
     const dates={createdDay:s.day,expiresDay:s.day+RULES.sponsorExpiryDays};
     if(s.patrons>75)s.pendingSponsors.push({...dates,id:`sponsor-${s.day}-batch`,count:s.patrons,amount:s.patrons*RULES.sponsorAmount});
@@ -674,21 +746,11 @@ export function applyAction(state,action) {
       if(!event)throw new Error('事件已处理、到期或不存在。');
       const option=event.options.find(v=>v.id===action.optionId);
       if(!option)throw new Error('请选择有效的事件选项。');
-      const op=eventChoice(s,option);
+      const op=scaledEventChoice(s,option);
       if(s.cash<op.cost)throw new Error('余额不足以执行此选项。');
-      const r=op.rewards;
-      s.cash+=r.cash-op.cost;
-      let accepted=0;
-      if(r.patrons){
-        // No phantom ordinary admission when the patron application cannot qualify.
-        if(s.patrons+r.patrons<=Math.floor((s.members+r.members)*RULES.patronRatio)){
-          accepted=admit(s,r.members);if(accepted===r.members)s.patrons+=r.patrons;
-        }
-      }else if(r.members>0)accepted=admit(s,r.members);
-      else if(r.members<0)s.members=Math.max(0,s.members+r.members);
-      s.mood=clamp(s.mood+r.mood,0,100);s.content=clamp(s.content+r.content,0,100);capPatrons(s);
+      const {summary}=grantEventRewards(s,op);
       s.events=s.events.filter(v=>v.id!==event.id);
-      log(s,`${event.title}：${op.label}${r.members>0?`，实际入站 ${accepted} 位佬友`:''}。`,'success');break;
+      log(s,`${event.title}：${op.label}${summary?'，'+summary:''}。`,'success');break;
     }
     case 'registration':
       if(!REGISTRATIONS.some(v=>v.id===action.value))throw new Error('运营状态无效。');

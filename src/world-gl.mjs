@@ -18,6 +18,7 @@ void main() {
 
 const FRAG_SRC = `#version 300 es
 precision highp float;
+precision highp sampler2D;
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -28,6 +29,8 @@ uniform sampler2D uGeom;       // R: normalX, G: normalY, B: height/depth, A: AO
 uniform sampler2D uForeground; // Clean foreground flowerbed strip (vUv.y >= FG_START_V)
 uniform vec2 uWorldSize;
 uniform float uDayTime;        // 0..1 continuous: dawn -> morning -> afternoon -> sunset -> dusk -> night
+uniform float uNightStrength;
+uniform float uLampOn;
 uniform float uAnimTime;       // monotonic seconds for twinkle / flicker / shimmer
 uniform float uViewCenterX;    // 0..1 horizontal viewport center in world space (for 2.5D parallax)
 uniform float uParallaxAmt;    // 0 when reduced-motion, 1 otherwise
@@ -54,7 +57,7 @@ float hash21(vec2 p) {
 float bell(float x, float c, float w) {
   float d = abs(x - c);
   d = min(d, 1.0 - d);
-  return smoothstep(w, 0.0, d);
+  return 1.0 - smoothstep(0.0, w, d);
 }
 
 float zoneWeight(float zoneByte) {
@@ -99,8 +102,8 @@ void main() {
   // === Layer B.1: Window Interior Depth Parallax (recessed interiors shift subtly behind frames) ===
   vec2 sceneUv = vUv;
   bool isRecessedInterior = uHasGeom > 0.5 && skyMask < 0.2 && height > 0.48 && height < 0.62 && (warmEmissive > 0.14 || techEmissive > 0.14);
-  if (isRecessedInterior && uParallaxAmt > 0.5) {
-    float shiftX = clamp(relX * 0.011, -0.0024, 0.0024);
+  if (isRecessedInterior && uParallaxAmt > 0.5 && zoneWeight(zoneVal) > 0.0) {
+    float shiftX = clamp(relX * 0.003, -0.00065, 0.00065);
     vec2 candUv = vec2(clamp(vUv.x + shiftX, 0.001, 0.999), vUv.y);
     float candH = texture(uGeom, candUv).b;
     if (candH > 0.47 && candH < 0.63) {
@@ -111,28 +114,21 @@ void main() {
     }
   }
 
+  // Scroll the paving and flowers as one continuous ground plane. Replacing cutouts
+  // from the low-resolution flower mask used to leave broken stems and duplicate petals.
+  float groundDepth = smoothstep(0.77, 0.85, vUv.y);
+  float edgeFade = smoothstep(0.0, 0.06, min(vUv.x, 1.0 - vUv.x));
+  sceneUv.x += panBias * 0.014 * groundDepth * edgeFade;
   vec3 base = texture(uScene, sceneUv).rgb;
-
-  // === Layer B.2: Erase static foreground blossoms where parallax flowerbed will glide on top ===
-  float fgStripV = (vUv.y - ${FG_START_V.toFixed(6)}) / (1.0 - ${FG_START_V.toFixed(6)});
-  bool inFgBand = uHasForeground > 0.5 && uParallaxAmt > 0.5 && vUv.y >= ${FG_START_V.toFixed(6)};
-  if (inFgBand) {
-    float staticFgA = texture(uForeground, vec2(vUv.x, clamp(fgStripV, 0.0, 1.0))).a;
-    if (staticFgA > 0.08) {
-      // Sample clean brick sidewalk just above the blossom tips so no ghost flower peeks out
-      float cleanY = min(vUv.y, 0.872);
-      base = mix(base, texture(uScene, vec2(vUv.x, cleanY)).rgb, smoothstep(0.08, 0.45, staticFgA));
-    }
-  }
 
   // Phase weights across continuous day (0..1)
   float t = fract(uDayTime);
-  float wDawn      = bell(t, 0.03, 0.14);
+  float nightRaw   = uNightStrength;
+  float wDawn      = bell(t, 0.03, 0.14) * (1.0 - nightRaw);
   float wAfternoon = bell(t, 0.47, 0.19);
   float wSunset    = bell(t, 0.63, 0.13);
-  float nightRaw   = smoothstep(0.62, 0.75, t);
   float duskGlow   = max(wDawn * 0.60, wSunset);
-  float lampFactor = clamp(smoothstep(0.57, 0.72, t) + wDawn * 0.35 + (uWeather > 1.5 && uWeather < 2.5 ? 0.25 : 0.0), 0.0, 1.0);
+  float lampFactor = uLampOn;
 
   // Weather modifiers
   float isCloudy = float(abs(uWeather - 1.0) < 0.25);
@@ -152,14 +148,15 @@ void main() {
   float skyY = clamp(vUv.y / 0.60, 0.0, 1.0);
   // Sample cloud detail with trailing sky parallax (clamped strictly to pure sky so no roofline bleeds)
   vec3 skySample = base;
-  if (skyMask > 0.70 && uParallaxAmt > 0.5) {
-    vec2 cloudUv = vec2(mirrorWrap(vUv.x - panBias * 0.16), vUv.y);
-    if (texture(uMask, cloudUv).r > 0.74) {
-      skySample = texture(uScene, cloudUv).rgb;
+  if (skyMask > 0.98 && uParallaxAmt > 0.5 && vUv.y < 0.32) {
+    // Keep distant towers and tree lines anchored. Only high clouds drift on pan.
+    vec2 cloudUv = vec2(mirrorWrap(vUv.x - panBias * 0.12), vUv.y);
+    if (texture(uMask, cloudUv).r > 0.98) {
+      skySample = mix(base, texture(uScene, cloudUv).rgb, 1.0 - smoothstep(0.22, 0.32, vUv.y));
     }
   }
   float skyLum = dot(skySample, vec3(0.299, 0.587, 0.114));
-  float cloudMask = clamp(smoothstep(0.08, -0.015, skySample.b - skySample.r) * smoothstep(0.72, 0.88, skyLum), 0.0, 1.0);
+  float cloudMask = (1.0 - smoothstep(-0.025, 0.105, skySample.b - skySample.r)) * smoothstep(0.78, 0.99, skyLum);
 
   vec3 morningTop = vec3(0.52, 0.78, 0.94);
   vec3 morningBot = vec3(0.86, 0.93, 0.96);
@@ -197,11 +194,12 @@ void main() {
   cloudColor = mix(cloudColor, stormTint * 1.05, isRain * 0.50 + isCloudy * 0.32);
 
   float skyReplace = smoothstep(0.02, 0.95, skyMask);
-  float skyStrength = clamp(wDawn * 0.78 + wAfternoon * 0.45 + wSunset * 0.92 + nightRaw * 0.96 + isRain * 0.45 + isCloudy * 0.30 + isSnow * 0.25, 0.0, 0.98);
-  vec3 litSky = mix(skySample, mix(targetSky, cloudColor, cloudMask * 0.78), skyStrength);
+  float skyStrength = mix(min(0.76, wDawn * 0.55 + wAfternoon * 0.36 + wSunset * 0.76 + isRain * 0.42 + isCloudy * 0.26 + isSnow * 0.21), 0.96, nightRaw);
+  vec3 litSky = mix(skySample, mix(targetSky, cloudColor, cloudMask * 0.68), skyStrength);
+  litSky += (skyLum - 0.86) * skyStrength * 0.35;
 
   // Pixel-aligned twinkling stars with 0.32x parallax drift (strictly behind rooftops!)
-  float starVis = smoothstep(0.68, 0.82, t) * (1.0 - isRain * 0.85 - isCloudy * 0.75) * smoothstep(0.70, 0.96, skyMask) * (1.0 - cloudMask * 0.75);
+  float starVis = nightRaw * nightRaw * (1.0 - isRain * 0.85 - isCloudy * 0.75) * smoothstep(0.70, 0.96, skyMask) * (1.0 - cloudMask * 0.75);
   if (starVis > 0.01 && vUv.y < 0.44) {
     vec2 starUv = vec2(vUv.x - panBias * 0.24, vUv.y);
     vec2 cell = floor(starUv * vec2(705.0, 235.0));
@@ -217,7 +215,7 @@ void main() {
   float sunX = mix(0.14, 0.86, sunArc) + panBias * 0.20;
   float sunDist = length((vUv - vec2(sunX, 0.42)) * aspect);
   float sunHalo = exp(-sunDist * 2.1) * duskGlow * (1.0 - isRain * 0.65 - isCloudy * 0.45);
-  litSky += mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.46, 0.26), wSunset) * sunHalo * 0.38;
+  litSky += mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.46, 0.26), wSunset) * sunHalo * 0.21;
 
   if (abs(uFestival - 5.0) < 0.25 && nightRaw > 0.1) {
     float moonDist = length((vUv - vec2(1060.0 / 2823.0 + panBias * 0.18, 155.0 / 941.0)) * aspect);
@@ -257,9 +255,9 @@ void main() {
     keyColor = mix(keyColor, vec3(0.56, 0.70, 0.98), nightRaw);
     vec3 coolShadowColor = mix(vec3(0.68, 0.76, 0.92), vec3(0.54, 0.58, 0.84), wSunset * 0.7 + nightRaw * 0.8);
 
-    float dirStrength = mix(0.20, 0.44, directSunVis) + duskGlow * 0.14;
+    float dirStrength = mix(0.16, 0.32, directSunVis) + duskGlow * 0.07;
     if (relief > 0.0) {
-      litFg += base * keyColor * relief * dirStrength;
+      litFg += base * keyColor * relief * dirStrength * (1.0 - origLum * 0.55);
     } else {
       litFg = mix(litFg, litFg * coolShadowColor, (-relief) * (0.42 + directSunVis * 0.22));
     }
@@ -296,7 +294,7 @@ void main() {
       float hAhead = texture(uGeom, clamp(vUv + rimStep, 0.0, 1.0)).b;
       float edge = smoothstep(0.08, 0.26, height - hAhead);
       vec3 rimCol = mix(vec3(1.0, 0.84, 0.58), vec3(1.0, 0.62, 0.32), wSunset);
-      litFg += rimCol * edge * duskGlow * directSunVis * 0.42;
+      litFg += rimCol * edge * duskGlow * directSunVis * 0.24;
     }
 
     // (e) Subtle Material Specular on pitched roofs, curved dome, and wet brick sidewalk
@@ -319,7 +317,7 @@ void main() {
     vec3 warmTone = mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.88, 0.62), clamp(warmEmissive, 0.0, 1.0));
     vec3 litInterior = max(base, base * vec3(1.12, 1.02, 0.84)) * warmTone;
     color = mix(color, litInterior, clamp(warmPower * 0.92, 0.0, 0.95));
-    color += warmTone * warmPower * (0.28 + 0.34 * nightRaw);
+    color += warmTone * warmPower * (0.16 + 0.25 * nightRaw) * (1.0 - origLum * 0.45);
   }
 
   float techBaseVis = 0.25 + 0.85 * lampFactor;
@@ -359,7 +357,7 @@ void main() {
     }
     float dist = length(diff);
     float atten = 1.0 / (1.0 + (dist / max(L.z, 0.001)) * (dist / max(L.z, 0.001)) * 3.4);
-    float radial = smoothstep(L.z * 2.2, 0.0, dist);
+    float radial = 1.0 - smoothstep(0.0, L.z * 2.2, dist);
     float skyDamp = mix(1.0, C.a, skyReplace);
     pointAccum += C.rgb * L.w * atten * radial * skyDamp * normalFactor;
 
@@ -367,24 +365,17 @@ void main() {
       float dx = abs(vUv.x - L.x) * aspect.x;
       float dy = (vUv.y - L.y);
       float ripple = 0.72 + 0.28 * sin(vUv.y * 220.0 + uAnimTime * 3.8 + float(i) * 2.1);
-      float streak = exp(-dx * 16.0) * smoothstep(0.45, 0.04, dy) * ripple;
+      float streak = exp(-dx * 16.0) * (1.0 - smoothstep(0.04, 0.45, dy)) * ripple;
       pointAccum += C.rgb * L.w * streak * 0.34;
     }
   }
-  color += base * pointAccum * 0.78 + pointAccum * 0.22;
+  color += (base * 0.70 + 0.14) * pointAccum * (1.0 - origLum * 0.28);
 
-  // === 5. Layer B.3: Foreground Flowerbed Parallax Strip (glides at 1.14x across bottom!) ===
-  if (inFgBand) {
-    float fgU = mirrorWrap(vUv.x + panBias * 0.14);
-    vec4 fgSample = texture(uForeground, vec2(fgU, clamp(fgStripV, 0.0, 1.0)));
-    if (fgSample.a > 0.02) {
-      // Grade foreground flowerbed with the same continuous day/night lighting + gentle front rim + lamp glow
-      vec3 fgLit = fgSample.rgb * fgMult + fgShadowTint * (1.0 - dot(fgSample.rgb, vec3(0.299, 0.587, 0.114)));
-      // Foreground foliage sits slightly closer & richer in depth
-      fgLit *= mix(1.0, 0.90, smoothstep(0.0, 1.0, fgStripV));
-      fgLit += fgSample.rgb * pointAccum * 0.55;
-      color = mix(color, fgLit, fgSample.a);
-    }
+  // The mask modulates shading only. Keep all detail from the full-resolution street.
+  if (uHasForeground > 0.5 && vUv.y >= ${FG_START_V.toFixed(6)}) {
+    float strip = (vUv.y - ${FG_START_V.toFixed(6)}) / (1.0 - ${FG_START_V.toFixed(6)});
+    float foliage = texture(uForeground, vec2(sceneUv.x, strip)).a;
+    color *= 1.0 - foliage * (0.035 + strip * 0.09);
   }
 
   if (uGameOver > 0.5) {
@@ -441,6 +432,16 @@ export function computeDayTime(state, dayFraction = 0.5) {
   return 0.68 + f * 0.28;
 }
 
+// Fade into the next morning during the final seconds of night. Change the sun's
+// direction while the moon is still the only light source, never mid-shadow.
+export function daylightAt(state, fraction) {
+  const time = computeDayTime(state, fraction);
+  const morning = time >= .90;
+  const progress = morning ? (.96 - time) / .06 : (time - .62) / .13;
+  const p = Math.max(0, Math.min(1, progress));
+  return {dayTime: morning ? .02 : time, nightStrength: p * p * (3 - 2 * p)};
+}
+
 export function createWorldGL(baseCanvas, {
   width,
   height,
@@ -453,8 +454,16 @@ export function createWorldGL(baseCanvas, {
   const glCanvas = document.createElement('canvas');
   glCanvas.className = 'world-gl';
   glCanvas.setAttribute('aria-hidden', 'true');
-  glCanvas.width = width;
-  glCanvas.height = height;
+  // Render to the displayed pixel grid, with a cap for high-DPI mobile screens.
+  function fit() {
+    const bounds = baseCanvas.getBoundingClientRect();
+    const ratio = Math.min(window.devicePixelRatio || 1, 3396 / bounds.width, 1132 / bounds.height);
+    if (!bounds.width || !bounds.height) return;
+    const w = Math.round(bounds.width * ratio), h = Math.round(bounds.height * ratio);
+    if (glCanvas.width !== w) glCanvas.width = w;
+    if (glCanvas.height !== h) glCanvas.height = h;
+  }
+  fit();
 
   const gl = glCanvas.getContext('webgl2', {
     alpha: false,
@@ -463,9 +472,14 @@ export function createWorldGL(baseCanvas, {
     stencil: false,
     premultipliedAlpha: false,
     powerPreference: 'default',
+    failIfMajorPerformanceCaveat: true,
     preserveDrawingBuffer: false,
   });
   if (!gl) return null;
+  // Some browsers still expose a CPU rasterizer even with the caveat flag.
+  // The full lighting pass there can take longer than a second per frame.
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  if (info && /SwiftShader|llvmpipe|softpipe|Software Rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))) return null;
 
   const program = createProgram(gl);
   if (!program) return null;
@@ -486,10 +500,10 @@ export function createWorldGL(baseCanvas, {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(placeholder));
     }
   };
-  setupTexture(sceneTex, gl.NEAREST);
+  setupTexture(sceneTex, gl.LINEAR);
   setupTexture(maskTex, gl.LINEAR, [0, 0, 0, 0]);
   setupTexture(geomTex, gl.LINEAR, [128, 128, 168, 255]);
-  setupTexture(fgTex, gl.NEAREST, [0, 0, 0, 0]);
+  setupTexture(fgTex, gl.LINEAR, [0, 0, 0, 0]);
 
   const loc = name => gl.getUniformLocation(program, name);
   const uniforms = {
@@ -499,6 +513,8 @@ export function createWorldGL(baseCanvas, {
     uForeground: loc('uForeground'),
     uWorldSize: loc('uWorldSize'),
     uDayTime: loc('uDayTime'),
+    uNightStrength: loc('uNightStrength'),
+    uLampOn: loc('uLampOn'),
     uAnimTime: loc('uAnimTime'),
     uViewCenterX: loc('uViewCenterX'),
     uParallaxAmt: loc('uParallaxAmt'),
@@ -545,12 +561,16 @@ export function createWorldGL(baseCanvas, {
   glCanvas.addEventListener('webglcontextrestored', onRestored);
 
   baseCanvas.after(glCanvas);
+  const resize = () => { fit(); onReady?.(); };
+  window.addEventListener('resize', resize);
 
   const lightPosBuf = new Float32Array(MAX_LIGHTS * 4);
   const lightColBuf = new Float32Array(MAX_LIGHTS * 4);
 
   function render({
     dayTime = 0.2,
+    nightStrength = 0,
+    lampOn = 0,
     animTime = 0,
     viewCenterX = 0.28,
     parallax = true,
@@ -561,16 +581,18 @@ export function createWorldGL(baseCanvas, {
     spaceMode = false,
     zones = [1, 0.8, 0.9, 1, 0.8, 0, 0, 1],
     lights = [],
-  } = {}) {
+  } = {}, uploadScene = true) {
     if (destroyed || contextLost) return false;
-    gl.viewport(0, 0, width, height);
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.useProgram(program);
     gl.bindVertexArray(vao);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, baseCanvas);
+    if (uploadScene) {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, baseCanvas);
+    }
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
@@ -587,6 +609,8 @@ export function createWorldGL(baseCanvas, {
     gl.uniform1i(uniforms.uForeground, 3);
     gl.uniform2f(uniforms.uWorldSize, width, height);
     gl.uniform1f(uniforms.uDayTime, dayTime);
+    gl.uniform1f(uniforms.uNightStrength, nightStrength);
+    gl.uniform1f(uniforms.uLampOn, lampOn);
     gl.uniform1f(uniforms.uAnimTime, animTime);
     gl.uniform1f(uniforms.uViewCenterX, viewCenterX);
     gl.uniform1f(uniforms.uParallaxAmt, parallax ? 1.0 : 0.0);
@@ -627,6 +651,7 @@ export function createWorldGL(baseCanvas, {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    window.removeEventListener('resize', resize);
     glCanvas.removeEventListener('webglcontextlost', onLost);
     glCanvas.removeEventListener('webglcontextrestored', onRestored);
     if (!contextLost) {

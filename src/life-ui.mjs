@@ -1,5 +1,5 @@
 import {COMMUNITY_LEVELS,communityProgress,communityGoals,RESIDENTS,residentStatus,lifeOf,SPECIALTIES,AWARDS} from './community-life.mjs';
-import {operatingForecast,activityStatus} from './engine.mjs';
+import {operatingForecast,activityStatus,SERVERS} from './engine.mjs';
 import {markup} from './markup.mjs';
 import {icon} from './icons.mjs';
 import {WORLD_WIDTH,WORLD_HEIGHT,ACTIVITY_PLACES} from './world.mjs';
@@ -8,6 +8,12 @@ const portrait=(person,avatars={})=>`<span class="resident-portrait portrait-${p
 const effects=rewards=>[rewards.mood?`氛围 +${rewards.mood}`:'',rewards.content?`内容 +${rewards.content}`:'',rewards.members?`最多迎接 ${rewards.members} 位`:''].filter(Boolean).join(' · ');
 export function goalsMarkup(s){
  const goals=communityGoals(s),next=goals.find(goal=>goal.current<goal.target),progress=communityProgress(s);
+ const capacity=SERVERS.find(server=>server.id===s.serverId)?.capacity;
+ if(capacity!=null&&s.members>=capacity){
+  for(const goal of goals){
+   if(goal.action==='registration'&&goal.current<goal.target)goal.action='servers';
+  }
+ }
  return `<p class="modal-copy">点击任意目标可快速前往对应界面；本局社区等级只升不降。</p><div class="goal-list">${goals.toSorted((a,b)=>Number(a.current>=a.target)-Number(b.current>=b.target)).map(goal=>`<button type="button" class="goal-row ${goal.current>=goal.target?'done':''} ${goal===next?'current':''}" data-action="${goal.action}">${icon(goal.current>=goal.target?'check':'circle')}<span class="goal-copy"><strong>${goal.label}</strong>${goal===next?`<progress class="goal-progress" value="${goal.current}" max="${goal.target}" aria-label="${goal.label}进度"></progress>`:''}</span><small>${goal.current>=goal.target?'已完成':`${goal.current} / ${goal.target}`}</small></button>`).join('')}</div><details class="level-details"><summary>Lv.${progress.level} · ${progress.name}<span>等级路线</span></summary><div class="level-road">${COMMUNITY_LEVELS.map(level=>`<span class="${progress.level>=level.level?'reached':''}">Lv.${level.level} ${level.name}<small>${level.members.toLocaleString('zh-CN')} 位佬友</small></span>`).join('')}</div></details>`;
 }
 export function residentsMarkup(s,avatars={}){
@@ -49,9 +55,21 @@ export function reviewsMarkup(s){
  ].filter(Boolean).join(' · ');
  return `<p class="modal-copy">${s.gameOver?'本局已结束，未获得的荣誉可在新局挑战。':`每运营满 30 天评选一次。下次在满 ${Math.floor(s.day/30)*30+30} 天时。荣誉在本局保留。`}</p><div class="review-list">${AWARDS.map(award=>`<article class="review-row ${awards.includes(award.id)?'earned':''}"><span class="review-medal" aria-hidden="true">${icon('star')}</span><div><h3>${award.name}</h3><p>${award.description}</p><small>${awards.includes(award.id)?'已获得':progressText(award)}</small></div></article>`).join('')}</div><button type="button" class="secondary full" data-action="specialty">社区特色</button>`;
 }
-export function financeMarkup(s,serverId=s.serverId){
+export function financeMarkup(s,serverId=s.serverId,quote=null){
  const data=operatingForecast(s,serverId),amount=value=>value.toFixed(1);
- return `<div class="finance-summary"><span>可用资金 <b>${s.cash.toLocaleString('zh-CN')} 刀</b></span><span>赞助日均 <b>+${amount(data.income)}</b></span><span>维护 / 天 <b>−${data.maintenance.toLocaleString('zh-CN')}</b></span><span>租金摊销 / 天 <b>${data.rent?'−'+amount(data.rent):'0'}</b></span><strong class="${data.net<0?'deficit':'surplus'}">预计日均结余 ${data.net>=0?'+':''}${amount(data.net)} 刀</strong></div><p class="prototype-note">按当前人数与赞助者估算，不含事件收益。赞助每 7 天产生，需主动领取；${serverId==='space'?'太空数据中心免月租，建设费只收一次。':'租金购买时预付，不会每日再扣。'}${data.net<0&&s.difficulty==='challenge'?'当前预计日均结余为负，记得留足续租资金。':''}</p>${serverId===s.serverId?`<div class="info-box">待领取 ${data.pending.toLocaleString('zh-CN')} 刀 · 下次赞助还剩 ${data.nextSponsorDay - s.day} 天到账</div><button type="button" class="secondary full" data-action="mail">领取赞助</button>`:''}`;
+ const balance=s.cash-(quote?.cost??0),days=data.nextSponsorDay-s.day;
+ const label=!quote?'可用资金':balance<0?'资金缺口':'付后余额';
+ const shortfall=data.maintenance*days-balance;
+ const warning=quote&&balance>=0&&shortfall>0
+   ?`<p class="option-shortage">距下次赞助结算还有 ${days} 天，按当前人数估算，维护费还差 ${shortfall.toLocaleString('zh-CN')} 刀。</p>`:'';
+ return `<div class="finance-summary">
+   <span class="${balance<0?'deficit':''}">${label} <b>${Math.abs(balance).toLocaleString('zh-CN')} 刀</b></span>
+   <span>赞助日均 <b>+${amount(data.income)}</b></span>
+   <span>维护 / 天 <b>−${data.maintenance.toLocaleString('zh-CN')}</b></span>
+   <span>租金摊销 / 天 <b>${data.rent?'−'+amount(data.rent):'0'}</b></span>
+   <strong class="${data.net<0?'deficit':'surplus'}">预计日均结余 ${data.net>=0?'+':''}${amount(data.net)} 刀</strong>
+ </div>${warning}<p class="prototype-note">按当前人数与赞助者估算，不含事件收益。赞助每 7 天结算，需主动领取。${serverId==='space'?'太空数据中心免月租，建设费只收一次。':'租金购买时预付，不会每日再扣。'}</p>
+ ${!quote||data.pending?`<div class="info-box">待领取 ${data.pending.toLocaleString('zh-CN')} 刀 · ${days} 天后结算下轮赞助</div><button type="button" class="secondary full" data-action="mail">领取赞助</button>`:''}`;
 }
 export function renderActivityActors(scene,s){
  for(const [building,x] of Object.entries(ACTIVITY_PLACES)){
@@ -100,7 +118,7 @@ export function createLifeView(root,notify){
     if(snapshot.goals>previous.goals){root.classList.add('goal-celebrate');clearTimeout(timer);timer=setTimeout(()=>root.classList.remove('goal-celebrate'),1800);}
    }
    previous=snapshot;
-   if(messages.length)notify(messages.slice(0,2).join(' · '));
+   for(const message of messages.slice(0,2))notify(message);
   },
   positionResidents(actors){
    for(const actor of actors){

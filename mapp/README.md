@@ -1,6 +1,6 @@
 # 微应用打包
 
-- 版本：0.18.0
+- 版本：0.19.0
 - 应用 ID：`01a1c987-3436-75a8-8864-052fdcd1959a`
 - 后端：`https://linux-do-webmaster.rmb.run`
 
@@ -10,7 +10,9 @@
 bun run pack
 ```
 
-上传 `dist/mapp-package/app.zip`，沙箱与正式版使用同一文件。`dist/mapp-package/package.json` 记录清单、大小和 SHA-256。ZIP 仅含清单、HTML、JS、CSS、strings.json、街景和徽章馆 PNG，以及三位角色的头像 JPEG。
+上传 `dist/mapp-package/app.zip`，沙箱与正式版使用同一文件。`dist/mapp-package/package.json` 记录清单、大小和 SHA-256。ZIP 包含清单、HTML、JS、CSS、strings.json、街景与徽章馆、光影贴图和人物头像。
+
+0.19.0 调整了挑战局首位赞助者出现概率和维护费不足时的招新效率。发布时同步更新后端使用的 `src/engine.mjs`，旧存档可继续使用。
 
 需更换后端地址时，在构建进程设置 `PUBLIC_ORIGIN`；只接受 HTTPS origin，不允许路径、query 或凭据。服务端配置必须一致，见 [后端部署](../server/DEPLOYMENT.md)。
 

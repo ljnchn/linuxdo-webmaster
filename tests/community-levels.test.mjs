@@ -80,15 +80,15 @@ test('scene signs and level label refresh without replacing focusable building n
   const item=node();item.badge=node();item.classList={toggle:(key,value)=>value?item.classes.add(key):item.classes.delete(key)};nodes.set(selector,item);
  }
  const render=renderFunction('state','communityProgress','activityStatus','$',`${source('renderBuildingAccess')};renderBuildingAccess();`);
- for(const members of [0,30,60,120]){
+ for(const members of [0,7,8,23,24,30,60,120]){
   const s=state(members),before=structuredClone(s);
   render(s,communityProgress,activityStatus,selector=>nodes.get(selector));
   assert.equal(nodes.get('#community-level').textContent,`Lv.${communityProgress(s).level}`);
   for(const building of ['benefits','resources']){
    const status=activityStatus(s,building),button=nodes.get('.building-'+building);
    assert.equal(button.classes.has('is-locked'),!status.unlocked);
-   assert.equal(button.badge.hidden,true);
-   assert.equal(button.badge.textContent,'');
+   assert.equal(button.badge.hidden,status.unlocked);
+   assert.equal(button.badge.textContent,status.unlocked?'':`Lv.${status.requiredLevel} 开放`);
    assert.match(button.attributes['aria-label'],status.unlocked?/已开放/:/查看开放条件/);
   }
   assert.deepEqual(s,before);

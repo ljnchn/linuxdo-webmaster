@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {createGame,createChallengeGame,applyAction,validateState,migrateState,activityStatus,BUILDING_ACTIVITIES,operatingForecast} from '../src/engine.mjs';
+import {createGame,createChallengeGame,applyAction,validateState,migrateState,activityStatus,BUILDING_ACTIVITIES,operatingForecast,serverQuote,SERVERS} from '../src/engine.mjs';
 import {lifeOf,RESIDENTS,PROJECT_DAYS,communityProgress,communityGoals,residentStatus,buildingMastery,activityBenefits} from '../src/community-life.mjs';
 import {achievementMetrics,earnedAchievements} from '../src/achievements.mjs';
 import {goalsMarkup,storyMarkup,financeMarkup,residentsMarkup,reviewsMarkup,specialtyMarkup} from '../src/life-ui.mjs';
@@ -156,6 +156,26 @@ test('economic previews include rent amortization and do not imply immediate spo
  const s=ready({members:60,patrons:3,serverId:'nest',difficulty:'challenge'}),before=structuredClone(s);
  const old=operatingForecast(s),next=operatingForecast(s,'block');assert.equal(old.maintenance,13);assert.equal(old.rent,8);assert.equal(next.maintenance,18);assert.equal(next.rent,18);assert.equal(next.net,300/7-36);
  assert.match(financeMarkup(s,'block'),/\+6\.9/);assert.match(financeMarkup(s),/不会每日再扣/);assert.deepEqual(s,before);
+});
+test('server forecasts use the net quote and include maintenance on the next sponsorship day',()=>{
+ const s=ready({members:60,patrons:3,serverId:'nest',difficulty:'challenge',cash:425});
+ const block=SERVERS.find(v=>v.id==='block'),quote=serverQuote(s,block);
+ assert.equal(quote.credit,240);
+ const preview=financeMarkup(s,block.id,quote),rented=applyAction(s,{type:'rent',serverId:block.id,months:1});
+ assert.ok(preview.includes(`付后余额 <b>${rented.cash} 刀`));
+ assert.match(preview,/维护费还差 1 刀/);
+ assert.doesNotMatch(financeMarkup({...s,cash:426},block.id,quote),/维护费还差/);
+ assert.match(financeMarkup(s,block.id,serverQuote(s,block,2)),/资金缺口 <b>415 刀/);
+ const nest=SERVERS.find(v=>v.id==='nest'),renewal=serverQuote(s,nest);
+ assert.match(financeMarkup(s,nest.id,renewal),/付后余额 <b>185 刀/);
+ assert.match(financeMarkup(s),/可用资金 <b>425 刀/);
+});
+test('growth targets lead to capacity management when the current server is full',()=>{
+ const s={...createChallengeGame(),members:60};
+ const button=state=>goalsMarkup(state).split('</button>').find(row=>row.includes('解锁仓库共读与社区特色'));
+ assert.match(button(s),/data-action="servers"/);
+ const larger=applyAction(s,{type:'rent',serverId:'block',months:1});
+ assert.match(button(larger),/data-action="registration"/);
 });
 test('life panels expose real goals, locks, story choices and earned honors; actors grow without mutating saves',()=>{
  const start=createGame(),high=ready({members:1000,serverId:'city',communityLevel:8}),before=structuredClone(high);
