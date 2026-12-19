@@ -20,9 +20,12 @@ test('single legacy channel migrates all durable records and exact replay withou
   const db=new DatabaseSync(path);
   try{
    const fresh=await store.get(identity);
+   assert.equal(fresh.playerId,db.prepare('SELECT public_id FROM players WHERE identity=?').get(identityKey(identity)).public_id);
+   assert.ok(!Object.hasOwn(fresh.state,'playerId'));
    db.prepare('UPDATE players SET state=?,members=? WHERE identity=?').run(JSON.stringify({...fresh.state,members:10}),10,identityKey(identity));
    const response=await store.act(identity,op);
    const restarted=await store.act(identity,{revision:1,idempotencyKey:'shared-channel-restart',action:{type:'restart',confirmed:true}});
+   assert.ok(!Object.hasOwn(restarted,'playerId')&&!Object.hasOwn(restarted.backup,'playerId'));
    db.prepare('INSERT INTO completed_runs SELECT run_id,identity,channel,public_id,name,members,days,state,12345 FROM players').run();
    const before=db.prepare('SELECT state,revision,run_id FROM players').get();
    store.close();assert.equal(databasePath(directory,'shared'),path);
@@ -30,6 +33,7 @@ test('single legacy channel migrates all durable records and exact replay withou
    assert.deepEqual(db.prepare('SELECT state,revision,run_id FROM players').get(),before);
    for(const source of ['sandbox','production']){
     const result=await store.get({...alice,channel:source});
+    assert.equal(result.playerId,fresh.playerId,'restarts and shared channel migration preserve player preferences');
     assert.deepEqual(result.achievements,response.achievements);
     assert.deepEqual(result.backup,restarted.backup);
     assert.deepEqual(await store.act({...alice,channel:source},op),response);
@@ -39,7 +43,10 @@ test('single legacy channel migrates all durable records and exact replay withou
    }
    assert.equal((await store.leaderboard()).channel,'shared');
    assert.equal((await store.leaderboard()).entries.length,1);
-   assert.equal((await store.get({...alice,iss:'https://another.test',channel:'production'})).revision,0);
+   const otherIssuer=await store.get({...alice,iss:'https://another.test',channel:'production'});
+   assert.equal(otherIssuer.revision,0);
+   assert.notEqual(otherIssuer.playerId,fresh.playerId);
+   assert.notEqual((await store.get({...alice,sub:'43'})).playerId,fresh.playerId);
    await assert.rejects(store.get({...alice,channel:'unknown'}),error=>error.code==='CHANNEL_MISMATCH');
   }finally{db.close();store.close();rmSync(directory,{recursive:true,force:true});}
  }

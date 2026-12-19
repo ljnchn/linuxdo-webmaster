@@ -1,6 +1,6 @@
 # 微应用打包
 
-- 版本：0.19.0
+- 版本：0.20.0
 - 应用 ID：`01a1c987-3436-75a8-8864-052fdcd1959a`
 - 后端：`https://linux-do-webmaster.rmb.run`
 
@@ -11,6 +11,8 @@ bun run pack
 ```
 
 上传 `dist/mapp-package/app.zip`，沙箱与正式版使用同一文件。`dist/mapp-package/package.json` 记录清单、大小和 SHA-256。ZIP 包含清单、HTML、JS、CSS、strings.json、街景与徽章馆、光影贴图和人物头像。
+
+0.20.0 新增可移动、可换装的站长角色，默认显示当前 Linux.do 用户名，并优化街景景深、建筑光影和徽章馆后方的树木。发布前更新后端的 `server/shared-store.mjs`，让 `GET /api/state` 返回 `playerId`，以便在本机按账号保存角色装扮和位置。无需迁移数据库。
 
 0.19.0 调整了挑战局首位赞助者出现概率和维护费不足时的招新效率。发布时同步更新后端使用的 `src/engine.mjs`，旧存档可继续使用。
 

@@ -116,10 +116,16 @@ void main() {
 
   // Scroll the paving and flowers as one continuous ground plane. Replacing cutouts
   // from the low-resolution flower mask used to leave broken stems and duplicate petals.
-  float groundDepth = smoothstep(0.77, 0.85, vUv.y);
+  float groundDepth = smoothstep(0.815, 0.885, vUv.y);
   float edgeFade = smoothstep(0.0, 0.06, min(vUv.x, 1.0 - vUv.x));
   sceneUv.x += panBias * 0.014 * groundDepth * edgeFade;
-  vec3 base = texture(uScene, sceneUv).rgb;
+  // When magnified, keep the center of each painted pixel intact and
+  // interpolate only where the display pixel actually straddles a boundary.
+  vec2 texels = vec2(textureSize(uScene, 0));
+  vec2 center = floor(sceneUv * texels) + 0.5;
+  vec2 scale = max(vec2(1.0), 1.0 / (fwidth(vUv) * texels));
+  vec2 offset = clamp((sceneUv * texels - center) * scale, -0.5, 0.5);
+  vec3 base = texture(uScene, (center + offset) / texels).rgb;
 
   // Phase weights across continuous day (0..1)
   float t = fract(uDayTime);
@@ -552,7 +558,7 @@ export function createWorldGL(baseCanvas, {
   }
 
   loadTex(maskUrl, maskTex, 'mask');
-  loadTex(geomUrl, geomTex, 'geom');
+  const geometry = loadTex(geomUrl, geomTex, 'geom');
   loadTex(foregroundUrl, fgTex, 'fg');
 
   const onLost = e => { e.preventDefault(); contextLost = true; glCanvas.hidden = true; };
@@ -665,5 +671,5 @@ export function createWorldGL(baseCanvas, {
     glCanvas.remove();
   }
 
-  return { canvas: glCanvas, render, destroy };
+  return { canvas: glCanvas, geometry, render, destroy };
 }

@@ -174,7 +174,7 @@ function boxBlur(src, W, H, radius) {
 }
 
 export async function generateLightMask({
-  scenePath = 'public/assets/community-sharing-day-v2.png',
+  scenePath = 'public/assets/community-sharing-day-v3.png',
   museumPath = 'public/assets/badge-museum.png',
   outPath = 'public/assets/scene-light-mask.png',
   geomPath = 'public/assets/scene-geom-mask.png',
@@ -294,7 +294,9 @@ export async function generateLightMask({
   }
 
   // 2. Zone IDs & Curated Emissive Extraction (scene-light-mask.png)
-  const ZONE = { lamp: 0, board: 36, cafe: 72, server: 108, museum: 144, benefits: 180, resources: 216, ground: 250 };
+  // Keep the first zone inside shader bucket 0 but nontransparent: Canvas
+  // discards all the RGB channels of fully transparent pixels on readback.
+  const ZONE = { lamp: 16, board: 36, cafe: 72, server: 108, museum: 144, benefits: 180, resources: 216, ground: 250 };
   const warm = new Float32Array(W * H);
   const tech = new Float32Array(W * H);
   const zone = new Uint8Array(W * H);
@@ -379,11 +381,11 @@ export async function generateLightMask({
     return 0;
   };
 
-  // Streetlamps
-  extractRegion({ x: 56, y: 425, w: 50, h: 68 }, warm, isWarmLit, 1.2, ZONE.lamp);
-  addGlow(warm, 81, 462, 16, 22, 1.0, ZONE.lamp);
-  extractRegion({ x: 2150, y: 432, w: 48, h: 68 }, warm, isWarmLit, 1.2, ZONE.lamp);
-  addGlow(warm, 2174, 468, 16, 22, 1.0, ZONE.lamp);
+  // Light only the glass, not the sunlit leaves around the lantern caps.
+  for (const [cx, cy] of [[81, 466], [2176, 472]]) {
+    extractRegion({ x: cx-12, y: cy-17, w: 24, h: 34 }, warm, isWarmLit, 1.2, ZONE.lamp);
+    addGlow(warm, cx, cy, 16, 22, 1.0, ZONE.lamp);
+  }
 
   // Board
   extractRegion({ x: 225, y: 530, w: 165, h: 112 }, warm, (r, g, b) => isWindowPane(r, g, b) * 0.42, 0.85, ZONE.board);
@@ -393,11 +395,10 @@ export async function generateLightMask({
     const dx = wx - 769, dy = wy - 396;
     return (dx * dx + dy * dy <= 44 * 44 && r > 195 && g > 145) ? 0.52 : 0;
   }, 0.9, ZONE.cafe);
-  extractRegion({ x: 610, y: 532, w: 200, h: 52 }, warm, isWarmLit, 1.25, ZONE.cafe);
-  addGlow(warm, 643, 567, 16, 13, 0.95, ZONE.cafe);
-  addGlow(warm, 706, 567, 16, 13, 0.95, ZONE.cafe);
-  addGlow(warm, 770, 567, 16, 13, 0.95, ZONE.cafe);
-  extractRegion({ x: 604, y: 558, w: 306, h: 145 }, warm, isWindowPane, 0.82, ZONE.cafe);
+  for (const cx of [640, 705, 769]) {
+    addGlow(warm, cx, 574, 20, 13, 1.1, ZONE.cafe);
+  }
+  extractRegion({ x: 618, y: 558, w: 304, h: 145 }, warm, isWindowPane, 0.75, ZONE.cafe);
 
   // Server shack
   extractRegion({ x: 1120, y: 556, w: 68, h: 152 }, tech, isServerLed, 1.35, ZONE.server);
@@ -416,28 +417,28 @@ export async function generateLightMask({
   // Benefits pavilion
   extractRegion({ x: 1852, y: 315, w: 72, h: 54 }, warm, isWarmLit, 1.05, ZONE.benefits);
   for (const [fx, fy] of [
-    [1688,529],[1712,533],[1741,525],[1767,521],
-    [1842,519],[1872,530],[1901,533],[1926,527],[1949,518],
-    [2018,520],[2045,530],[2072,526],
+    [1690,531],[1713,536],[1737,526],
+    [1832,526],[1860,535],[1888,538],[1917,535],[1944,526],
+    [2039,526],[2062,535],[2085,531],
   ]) {
     addGlow(warm, fx, fy, 9, 9, 0.98, ZONE.benefits);
   }
   extractRegion({ x: 1756, y: 572, w: 326, h: 140 }, warm, (r, g, b) => isWindowPane(r, g, b) * 0.55, 0.72, ZONE.benefits);
 
   // Resources library
-  addGlow(warm, 2328, 386, 15, 12, 1.0, ZONE.resources);
-  addGlow(warm, 2418, 386, 15, 12, 1.0, ZONE.resources);
-  extractRegion({ x: 2600, y: 322, w: 112, h: 146 }, warm, (r, g, b, wx, wy) => {
-    const cx = 2656, archY = 382;
+  addGlow(warm, 2330, 386, 15, 12, 1.0, ZONE.resources);
+  addGlow(warm, 2431, 386, 15, 12, 1.0, ZONE.resources);
+  extractRegion({ x: 2613, y: 322, w: 100, h: 132 }, warm, (r, g, b, wx, wy) => {
+    const cx = 2663, archY = 376;
     if (wy < archY) {
       const dx = (wx - cx) / 50, dy = (wy - archY) / 56;
       if (dx * dx + dy * dy > 1) return 0;
-    } else if (wx < 2606 || wx > 2706) return 0;
+    }
     return isWindowPane(r, g, b);
   }, 1.15, ZONE.resources);
   addGlow(warm, 2360, 588, 22, 12, 0.88, ZONE.resources);
   extractRegion({ x: 2295, y: 615, w: 105, h: 55 }, tech, isMonitorGlow, 1.35, ZONE.resources);
-  extractRegion({ x: 2436, y: 562, w: 96, h: 158 }, warm, (r, g, b, wx, wy) => {
+  extractRegion({ x: 2436, y: 562, w: 96, h: 148 }, warm, (r, g, b, wx, wy) => {
     const cx = 2484, archY = 608;
     if (wy < archY) {
       const dx = (wx - cx) / 44, dy = (wy - archY) / 42;
@@ -463,7 +464,16 @@ export async function generateLightMask({
   const nyArr = new Float32Array(W * H);
   const aoMap = new Float32Array(W * H).fill(1.0);
 
-  // Helper: architectural building masks & roof geometry in world coords (2823 x 941)
+  // Only test vegetation in open bays. Plants climbing the roofs and planters
+  // along the pavement belong to the same focal plane as the buildings.
+  const trees = { h: 0.30, nx: 0.0, ny: 0.28 };
+  function isFoliage(idx) {
+    const i = idx * 4;
+    const { h, s } = rgbToHsv(comp[i], comp[i + 1], comp[i + 2]);
+    return h >= 50 && h <= 169 && s > 0.12;
+  }
+
+  // Architectural silhouettes in world coords (2823 x 941)
   function evalBuildingGeom(wx, wy, idx) {
     const sk = skySmooth[idx];
     if (sk > 0.78) return { h: 0.0, nx: 0.0, ny: 0.0 }; // Pure sky
@@ -480,26 +490,27 @@ export async function generateLightMask({
       return { h: 0.44 + (wy - 724) / 140 * 0.08, nx: 0.0, ny: 0.80 + curbSlope };
     }
 
-    // 1. 社区公告 (Board: x 145..445, roof y 455..525, posts/board y 525..724)
-    if (wx >= 140 && wx <= 450 && wy >= 445) {
-      if (wy < 528) {
-        const edge = (wx - 295) / 155;
+    // 1. 社区公告: tapered roof, open posts, board and bench
+    if (wx >= 124 && wx <= 472 && wy >= 436) {
+      if (wy < 522) {
+        const slope = Math.max(0, 508 - wy);
+        if (wx < 132 + slope * 0.45 || wx > 472 - slope * 0.26) return trees;
+        const edge = (wx - 302) / 170;
         return { h: 0.86, nx: edge * 0.25, ny: 0.64 }; // Terracotta tiled roof overhanging
       }
-      if (wx >= 225 && wx <= 390 && wy >= 532 && wy <= 645) {
+      if (wx >= 225 && wx <= 390 && wy >= 537 && wy <= 645) {
         return { h: 0.56, nx: 0.0, ny: 0.0 }; // Recessed notice board
       }
+      if (wy < 654 && (wx < 158 || wx > 450 || (wx > 186 && wx < 418 && isFoliage(idx)))) return trees;
       const edge = Math.abs(wx - 295) > 125 ? Math.sign(wx - 295) * 0.32 : 0;
       return { h: 0.68, nx: edge, ny: 0.05 };
     }
 
-    // 2. 搞七捻三 Cafe (x 455..1075, roof y 275..465, awning y 475..545, facade y 445..724)
-    if (wx >= 455 && wx <= 1075 && wy >= 265) {
-      // Triangular gable peak center at x=769, y=282
+    // 2. 搞七捻三: roof and gable overhang the walls and the two patio umbrellas.
+    if (wx >= 470 && wx <= (wy < 428 ? 1065 : 1053) && wy >= 260) {
       const distGable = Math.abs(wx - 769);
-      const gableTop = 278 + distGable * 0.54;
-      if (wy < 458) {
-        const inStoneTriangle = wy > gableTop + 24 && distGable < 176;
+      if (wy < 428) {
+        const inStoneTriangle = wy > 296 + distGable * 0.78 && distGable < 164;
         if (!inStoneTriangle) {
           // Terracotta pitched roof & gable rafters
           return { h: 0.87, nx: Math.sign(wx - 769) * 0.24, ny: 0.64 };
@@ -511,18 +522,19 @@ export async function generateLightMask({
         }
         return { h: 0.72, nx: 0.0, ny: 0.04 };
       }
-      // Striped projecting awning (x 570..955, y 476..546)
-      if (wx >= 566 && wx <= 958 && wy >= 474 && wy <= 548) {
+      // Recess the walls behind the eaves; leave room for the patio on either side.
+      if (wy < 562 && distGable > Math.max(272, 298 - (wy - 428) * .54)) return trees;
+      if (wx >= 570 && wx <= 965 && wy >= 473 && wy <= 536) {
         const edge = (wx - 762) / 210;
         return { h: 0.87, nx: edge * 0.22, ny: 0.54 };
       }
-      // Outdoor patio umbrellas (curved dome arc clipped cleanly to umbrella canopy!)
-      for (const ucx of [542, 992]) {
-        const udx = (wx - ucx) / 76, udy = (wy - 618) / 48;
-        if (wy <= 618 && udx * udx + udy * udy <= 1.0 && lumArr[idx] > 0.58) {
+      for (const ucx of [550, 978]) {
+        const udx = (wx - ucx) / 75;
+        if (wy <= 614 && Math.abs(udx) <= 1 && wy >= 562 + Math.abs(udx) * 34) {
           return { h: 0.84, nx: udx * 0.55, ny: 0.62 };
         }
       }
+      if (distGable > 272 && wy < 665) return trees;
       // Recessed cafe counter & display interior
       if (wx >= 604 && wx <= 912 && wy >= 548 && wy <= 708) {
         return { h: 0.54, nx: 0.0, ny: 0.02 };
@@ -532,13 +544,15 @@ export async function generateLightMask({
       return { h: 0.70, nx: sideBevel, ny: 0.04 };
     }
 
-    // 3. 开发调优 Server Shack (x 1078..1342, AC unit y 410..465, awning y 498..548, facade y 465..724)
-    if (wx >= 1076 && wx <= 1344 && wy >= 408) {
-      if (wx >= 1098 && wx <= 1192 && wy >= 410 && wy <= 466) {
-        return { h: 0.80, nx: (wx - 1145) / 80, ny: wy < 424 ? 0.55 : 0.05 }; // AC unit box
+    // 3. 开发调优: AC unit and service lines above the parapet.
+    if (wx >= 1053 && wx <= 1348 && wy >= 405) {
+      if (wy < 452) {
+        if (wx < 1100 || wx > (wy < 430 ? 1181 : 1198)) return trees;
+        return { h: 0.80, nx: (wx - 1141) / 80, ny: wy < 424 ? 0.55 : 0.05 }; // AC unit box
       }
+      if ((wx > 1333 && (wy < 508 || wy > 539)) || (wy > 540 && wx > 1327)) return trees;
       if (wy < 498) return { h: 0.78, nx: 0.0, ny: 0.45 }; // Flat parapet roof
-      if (wx >= 1094 && wx <= 1336 && wy >= 498 && wy <= 548) {
+      if (wx >= 1094 && wy >= 498 && wy <= 539) {
         return { h: 0.86, nx: (wx - 1215) / 160 * 0.25, ny: 0.56 }; // Projecting awning
       }
       if (wx >= 1118 && wx <= 1312 && wy >= 550 && wy <= 705) {
@@ -565,38 +579,44 @@ export async function generateLightMask({
       return { h: 0.73, nx: sideBevel, ny: my >= 0.38 && my <= 0.43 ? 0.35 : 0.04 };
     }
 
-    // 5. 福利羊毛 Benefits Pavilion (TRUE 3D hemispherical dome clipped to arch silhouette!)
-    if (wx >= 1618 && wx <= 2148 && wy >= 270) {
-      const cx = 1884;
-      if (wy < 368 && Math.abs(wx - cx) < 58) {
+    // 5. 福利羊毛: follow the canvas dome down to the scalloped hem.
+    if (wx >= 1618 && wx <= 2152 && wy >= 270) {
+      const cx = 1887;
+      const dx = Math.abs(wx - cx);
+      if (wy < 364 && dx < 58) {
         return { h: 0.92, nx: (wx - cx) / 55 * 0.65, ny: 0.58 };
       }
-      const domeArcTop = 354 + Math.pow(Math.abs(wx - cx) / 260, 1.85) * 140;
-      if (wy >= domeArcTop && wy <= 518) {
+      const domeArcTop = 358 + Math.pow(dx / 258, 2.1) * 122;
+      if (wy <= 505 + Math.cos((wx - cx) / 10) * 5) {
+        if (dx > 259 || wy < domeArcTop) return trees;
         const nx = clampF((wx - cx) / 245, -1, 1) * 0.78;
-        const domeT = clampF((518 - wy) / 164, 0, 1);
+        const domeT = clampF((506 - wy) / 148, 0, 1);
         const ny = 0.25 + domeT * 0.62;
         const h = 0.82 + Math.sqrt(Math.max(0, 1 - nx * nx)) * 0.11;
         return { h, nx, ny };
       }
-      if (wy > 518) {
-        const nearPillar = Math.abs(wx - 1660) < 20 || Math.abs(wx - 1770) < 20 || Math.abs(wx - 1998) < 20 || Math.abs(wx - 2108) < 20;
-        if (nearPillar) return { h: 0.74, nx: 0.0, ny: 0.05 };
-        return { h: 0.56, nx: 0.0, ny: 0.02 };
-      }
+      if (Math.abs(dx - 117) < 17 || Math.abs(dx - 221) < 8) return { h: 0.74, nx: 0.0, ny: 0.05 };
+      if (Math.abs(dx - 183) < 10 || Math.abs(dx - 82) < 10) return { h: 0.61, nx: 0.0, ny: 0.03 };
+      // The hedge is visible between the wheel, presents and stacks of crates.
+      const wheel = Math.hypot(wx - 1828, wy - 618) < 52;
+      const crates = (wx >= 1914 && wx <= 2030 && wy >= 584) || (wx >= 2018 && wx <= 2065 && wy >= 560) ||
+                     (wx >= 1925 && wx <= 1957 && wy >= 562);
+      if (wy < 644 && !wheel && !crates && (dx > 230 || isFoliage(idx))) return trees;
+      return { h: 0.56, nx: 0.0, ny: 0.02 };
     }
 
-    // 6. 资源荟萃 Resources Library (x 2248..2810, 2F balcony left + gable tower right)
-    if (wx >= 2246 && wx <= 2812 && wy >= 170) {
-      if (wx >= 2510 && wy < 328) {
-        const dx = wx - 2656;
-        const ridgeY = 180 + Math.abs(dx) * 0.88;
-        if (wy <= ridgeY + 26) {
+    // 6. 资源荟萃: balcony at left, gable tower at right.
+    if (wx >= 2250 && wx <= 2812 && wy >= 163) {
+      if (wy < 311 && wx >= 2494) {
+        const dx = wx - 2662;
+        const ridgeY = 169 + Math.abs(dx) * 0.80;
+        if (wy <= ridgeY + 29) {
           return { h: 0.90, nx: Math.sign(dx) * 0.52, ny: 0.68 };
         }
         return { h: 0.74, nx: 0.0, ny: 0.05 };
       }
-      if (wx < 2536 && wy >= 312 && wy <= 368) {
+      if (wx > 2790 || (wy < 311 && wx < 2494)) return trees;
+      if (wx < 2536 && wy >= 311 && wy <= 368) {
         return { h: 0.86, nx: -0.12, ny: 0.62 };
       }
       if (wx >= 2265 && wx <= 2525 && wy > 368 && wy < 508) {
@@ -616,16 +636,18 @@ export async function generateLightMask({
       return { h: 0.73, nx: sideBevel, ny: 0.04 };
     }
 
-    // Streetlamps (narrow pole + lantern head only, never grabbing background trees)
-    for (const lcx of [81, 2174]) {
-      const halfW = wy < 498 ? 22 : 10;
-      if (Math.abs(wx - lcx) < halfW && wy >= 425) {
+    // Flowerpot beside the library
+    if (wx >= 2208 && wx <= 2258 && wy >= 643) return { h: 0.62, nx: 0.0, ny: 0.12 };
+    // Narrow poles with flared bases and pointed caps.
+    for (const [lcx, top] of [[81, 411], [2176, 420]]) {
+      const halfW = wy < top + 32 ? 5 + (wy - top) * .68 : wy < top + 84 ? 20 : wy > 670 ? 14 : 7;
+      if (Math.abs(wx - lcx) < halfW && wy >= top) {
         return { h: 0.82, nx: (wx - lcx) / halfW * 0.55, ny: 0.15 };
       }
     }
 
     // Background trees & hedges behind the street
-    return { h: 0.30, nx: 0.0, ny: 0.28 };
+    return trees;
   }
 
   for (let y = 0; y < H; y++) {
@@ -655,7 +677,7 @@ export async function generateLightMask({
       const gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
       const gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
       // Damp micro-relief on very dark pixel outlines so black linework doesn't create harsh bevel noise
-      const reliefWeight = smoothstep(0.18, 0.42, lumArr[idx]) * 0.42;
+      const reliefWeight = smoothstep(0.18, 0.42, lumArr[idx]) * (heightMap[idx] < 0.4 ? 0.08 : 0.42);
       const nx = clampF(nxArr[idx] - gx * reliefWeight, -0.95, 0.95);
       // Note: screen Y goes down, world-up normal Y is positive -> +gy means brighter below -> surface faces down (-ny)
       const ny = clampF(nyArr[idx] - gy * reliefWeight, -0.95, 0.95);

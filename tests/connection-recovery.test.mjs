@@ -23,16 +23,46 @@ function harness(transport){
  return renderFunction('transport','initial','clock','document','$','migrateState','validateState','RULES','performance','advance',`
   let state=structuredClone(initial),busy=false,disconnected=false,lastSyncedAt=0,speed=1,started=true,pendingClockActive=null,pendingRestartRequest=null,serverBackup=null,selectedEvent='stale',dialogRevision=0,heartbeatTimer;
   const local=false,unlocked=new Map(),ACHIEVEMENTS=[],logText=String,messages=[],confirmations=[],setup=[];
+  let playerOwner='first',username;
+  const loadPlayer=(id,name)=>{playerOwner=id;username=name;},motion={center(){}};
   const dialog=$('#dialog'),ownsSave=()=>true,save=()=>{},redraw=()=>{},notify=text=>messages.push(text);
   const confirmRestart=()=>confirmations.push(structuredClone(pendingRestartRequest)),rename=value=>setup.push(value);
   let interval;const setInterval=callback=>{interval=callback;};
   ${running}
   ${actions}
-  return {act,reconnect,setClockActive,clock,document,query:$,advance,
+  return {act,reconnect,setClockActive,clock,document,query:$,advance,owner:()=>playerOwner,username:()=>username,
    startHeartbeat:async()=>{${heartbeat}},heartbeat:()=>interval(),
    inspect:()=>({state:structuredClone(state),disconnected,busy,started,speed,serverBackup,pendingRestartRequest,selectedEvent,unlocked:[...unlocked],messages,confirmations,setup,running:isRunning()})};
  `)(transport,initial,clock,document,query,migrateState,validateState,RULES,time,ms=>{now+=ms;});
 }
+
+test('both recovery paths reload the current player and clear stale account data',async()=>{
+ let account='first',offline=false;
+ const h=harness({
+  sendAction:async()=>{throw Error('interrupted');},
+  getState:async()=>{
+   if(offline)throw Error('offline');
+   return snapshot(initial,{playerId:account,playerUsername:'user_'+account,achievements:[{id:account,unlockedAt:1}],backup:account==='first'?{state:initial}:null});
+  },
+ });
+ await h.act({type:'heartbeat',active:true});
+ assert.ok(h.inspect().serverBackup);
+ h.query('#dialog').open=true;account='second';
+ await h.act({type:'heartbeat',active:true});
+ assert.equal(h.owner(),account);
+ assert.equal(h.username(),'user_second');
+ assert.equal(h.query('#dialog').open,false);
+ assert.equal(h.inspect().serverBackup,null);
+ assert.deepEqual(h.inspect().unlocked,[[account,1]]);
+ offline=true;
+ await h.act({type:'heartbeat',active:true});
+ assert.equal(h.inspect().disconnected,true);
+ account='third';offline=false;
+ await h.reconnect();
+ assert.equal(h.owner(),account);
+ assert.equal(h.username(),'user_third');
+ assert.deepEqual(h.inspect().unlocked,[[account,1]]);
+});
 
 test('failed heartbeat and state recovery pause the game, show one dialog and stop further writes',async()=>{
  let writes=0,reads=0;

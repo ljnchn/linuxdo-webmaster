@@ -71,11 +71,11 @@ test('new-street inhabitants, chatter and original event markers share the expan
 });
 
 test('the current artwork is a local 3:1 raster asset',async()=>{
- const expanded=await readFile(new URL('../public/assets/community-sharing-day-v2.png',import.meta.url));
+ const expanded=await readFile(new URL('../public/assets/community-sharing-day-v3.png',import.meta.url));
  assert.equal(expanded.subarray(1,4).toString(),'PNG');
  const width=expanded.readUInt32BE(16),height=expanded.readUInt32BE(20);
  assert.equal(width,3*height);
  assert.ok(width>=2000&&height>=700);
  const world=await readFile(new URL('../src/world.mjs',import.meta.url),'utf8');
- assert.match(world,/assets\/community-sharing-day-v2\.png/);
+ assert.match(world,/assets\/community-sharing-day-v3\.png/);
 });

@@ -4,6 +4,13 @@ import { RESIDENTS } from '../src/community-life.mjs';
 
 export function createPlatformTransport(sdk) {
   const profiles = new Map();
+  async function currentUsername() {
+    try {
+      if (!sdk.permissions?.has('user.read')) return;
+      const user = await sdk.user.getCurrent({ timeoutMs: 3000 });
+      return user?.username;
+    } catch { /* The street is playable even if the user profile is unavailable. */ }
+  }
   async function request(endpoint, options) {
     const response = await sdk.http.request(endpoint, { timeoutMs: 15_000, ...options });
     if (response.status >= 200 && response.status < 300) return response.body;
@@ -12,7 +19,10 @@ export function createPlatformTransport(sdk) {
     });
   }
   return {
-    getState: () => request('getState'),
+    async getState() {
+      const [snapshot, username] = await Promise.all([request('getState'), currentUsername()]);
+      return username ? { ...snapshot, playerUsername: username } : snapshot;
+    },
     sendAction: action => request('sendAction', { json: action }),
     getLeaderboard: (sort = 'members') => request('getLeaderboard', { query: { sort } }),
     getTelevision: () => request('getTelevision'),
@@ -34,7 +44,7 @@ export async function initializeMapp({ render, sdk = getSDK() } = {}) {
       if (!sdk.permissions.has(permission)) throw new Error(`需要平台批准 ${permission} 权限`);
     }
     const storage = await createPlatformStorage(sdk.localStorage);
-    const scene = await sdk.assets.readBytes('assets/community-sharing-day-v2.png', { timeoutMs: 15_000 });
+    const scene = await sdk.assets.readBytes('assets/community-sharing-day-v3.png', { timeoutMs: 15_000 });
     const sceneUrl = URL.createObjectURL(new Blob([scene], { type: 'image/png' }));
     const museum = await sdk.assets.readBytes('assets/badge-museum.png', { timeoutMs: 15_000 });
     const museumUrl = URL.createObjectURL(new Blob([museum], { type: 'image/png' }));

@@ -48,7 +48,7 @@ test('SDK initialization reports failures and only signals lifecycle after a suc
         await initializeMapp({ sdk, render });
         assert.deepEqual(calls, [
           'handshake', ['storage', { timeoutMs: 15_000 }],
-          ['asset', 'assets/community-sharing-day-v2.png', { timeoutMs: 15_000 }],
+          ['asset', 'assets/community-sharing-day-v3.png', { timeoutMs: 15_000 }],
           ['asset', 'assets/badge-museum.png', { timeoutMs: 15_000 }],
           ['asset', 'assets/scene-light-mask.png', { timeoutMs: 15_000 }],
           ['asset', 'assets/scene-geom-mask.png', { timeoutMs: 15_000 }],

@@ -15,6 +15,25 @@ test('SDK transport preserves server state, achievements and signed action contr
   assert.deepEqual(calls, [['getState', { timeoutMs: 15_000 }], ['sendAction', { timeoutMs: 15_000, json: action }], ['getLeaderboard', { timeoutMs: 15_000, query: { sort: 'days' } }]]);
 });
 
+test('the station owner uses the current username without changing server state or caching another account', async () => {
+  const body = Object.freeze({ state: Object.freeze({name:'原社区'}), playerId:'public-id' });
+  let username = 'current_user_2026';
+  const sdk = {
+    permissions:{ has:permission => permission==='user.read' },
+    user:{ getCurrent:async () => ({username,name:'显示名'}) },
+    http:{ request:async () => ({status:200,body}) },
+  };
+  const transport=createPlatformTransport(sdk);
+  assert.deepEqual(await transport.getState(),{...body,playerUsername:username});
+  username='another_user';
+  assert.equal((await transport.getState()).playerUsername,username);
+  sdk.user.getCurrent=async()=>null;
+  assert.equal(await transport.getState(),body);
+  sdk.user.getCurrent=async()=>{throw Error('profile unavailable');};
+  assert.equal(await transport.getState(),body);
+  assert.equal(Object.hasOwn(body,'playerUsername'),false);
+});
+
 test('HTTP rejection retains server error code for action recovery', async () => {
   const transport = createPlatformTransport({ http: { request: async () => ({ status: 409, body: { error: 'REVISION_CONFLICT', message: '存档已更新' } }) } });
   await assert.rejects(transport.getState(), { code: 'REVISION_CONFLICT', status: 409, message: '存档已更新' });

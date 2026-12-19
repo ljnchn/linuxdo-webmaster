@@ -55,7 +55,15 @@ export function createSharedStore(db,channel,{now=Date.now}={}) {
    }else await prepare('UPDATE players SET street_tv=0 WHERE identity=?',key).run();
    return television(identity);
   },
-  async get(identity){const row=await ensure(identity),key=keyOf(identity),achievements=await achievementsOf(key),earned=earnedAchievements(JSON.parse(row.state)).filter(achievement=>!achievements.some(unlocked=>unlocked.id===achievement.id));await ensureBackupSchema();if(earned.length)await db.batch(earned.map(achievement=>prepare('INSERT OR IGNORE INTO player_achievements(identity,achievement_id,unlocked_at) SELECT identity,?,? FROM players WHERE identity=? AND revision=? AND state=?',achievement.id,row.last_seen,key,row.revision,row.state)));const backup=await prepare('SELECT snapshot FROM last_run_backups WHERE identity=?',key).first();return {...resultOf(row),achievements:await achievementsOf(key),backup:backup?JSON.parse(backup.snapshot):null};},
+  async get(identity){
+   const row=await ensure(identity),key=keyOf(identity),achievements=await achievementsOf(key);
+   const earned=earnedAchievements(JSON.parse(row.state)).filter(achievement=>!achievements.some(unlocked=>unlocked.id===achievement.id));
+   await ensureBackupSchema();
+   if(earned.length)await db.batch(earned.map(achievement=>prepare('INSERT OR IGNORE INTO player_achievements(identity,achievement_id,unlocked_at) SELECT identity,?,? FROM players WHERE identity=? AND revision=? AND state=?',achievement.id,row.last_seen,key,row.revision,row.state)));
+   const backup=await prepare('SELECT snapshot FROM last_run_backups WHERE identity=?',key).first();
+   // Scope local preferences to the player independently of the current run.
+   return {...resultOf(row),playerId:row.public_id,achievements:await achievementsOf(key),backup:backup?JSON.parse(backup.snapshot):null};
+  },
   async act(identity,input){
    validateInput(input);const key=keyOf(identity),fp=fingerprint(input),retry=await prior(key,input,fp);if(retry)return retry;
    const row=await ensure(identity);if(row.revision!==input.revision)throw new HttpError(409,'REVISION_CONFLICT');

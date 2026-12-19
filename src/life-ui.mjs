@@ -121,9 +121,12 @@ export function createLifeView(root,notify){
    for(const message of messages.slice(0,2))notify(message);
   },
   positionResidents(actors){
+   const player=actors.find(a=>a.avatar);
    for(const actor of actors){
     const button=buttons.get(actor.residentId);
-    if(!button||button.dataset.worldX===String(actor.x)&&button.dataset.worldY===String(actor.y))continue;
+    if(!button)continue;
+    button.classList.toggle('near-player',!!player&&Math.abs(player.x-actor.x)<92);
+    if(button.dataset.worldX===String(actor.x)&&button.dataset.worldY===String(actor.y))continue;
     button.style.left=(actor.x+21)/WORLD_WIDTH*100+'%';
     button.style.top=(actor.y-86)/WORLD_HEIGHT*100+'%';
     button.dataset.worldX=String(actor.x);button.dataset.worldY=String(actor.y);

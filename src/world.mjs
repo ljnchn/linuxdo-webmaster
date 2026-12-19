@@ -3,6 +3,8 @@ import {CHARACTER_ATTENTION_KINDS,BUILDING_UNLOCKS,SERVERS} from './engine.mjs';
 import {communityProgress,RESIDENTS,isMentor,lifeOf,buildingMastery} from './community-life.mjs';
 import {resolveAtmosphere} from './atmosphere.mjs';
 import {createWorldGL,daylightAt} from './world-gl.mjs';
+import {prepareStreet} from './street-focus.mjs';
+import {AVATAR_OPTIONS,DEFAULT_AVATAR,normalizeAvatar} from './player-profile.mjs';
 import {paintActivity,animateActivities} from './street-activities.mjs';
 export const WORLD_WIDTH=2823, WORLD_HEIGHT=941;
 export const ACTIVITY_PLACES=Object.freeze({benefits:1850,resources:2410});
@@ -10,12 +12,12 @@ export const ACTIVITY_PLACES=Object.freeze({benefits:1850,resources:2410});
 // The compact badge pavilion sits in the garden between the server and the market.
 export const ORIGINAL_OFFSET=0, DEFAULT_SCENE_CENTER=790;
 export const SCENE_BUILDINGS=Object.freeze([
- {id:'board',name:'社区公告',action:'events',x:145,y:460,w:295,h:265,labelX:290,labelY:512},
- {id:'cafe',name:'搞七捻三',action:'hall',x:443,y:355,w:638,h:370,labelX:790,labelY:504},
- {id:'server',name:'开发调优',action:'server',x:1105,y:443,w:235,h:282,labelX:1224,labelY:518},
- {id:'museum',name:'徽章馆',action:'achievements',x:1346,y:430,w:238,h:295,labelX:1465,labelY:562},
- {id:'benefits',name:'福利羊毛',action:'benefits',x:1590,y:295,w:580,h:430,labelX:1890,labelY:488},
- {id:'resources',name:'资源荟萃',action:'resources',x:2210,y:235,w:570,h:490,labelX:2520,labelY:515}
+ {id:'board',name:'社区公告',action:'events',x:145,y:460,w:295,h:265,labelX:300,labelY:493},
+ {id:'cafe',name:'搞七捻三',action:'hall',x:443,y:355,w:638,h:370,labelX:767,labelY:504},
+ {id:'server',name:'开发调优',action:'server',x:1105,y:443,w:235,h:282,labelX:1218,labelY:518},
+ {id:'museum',name:'徽章馆',action:'achievements',x:1346,y:430,w:238,h:295,labelX:1465,labelY:589},
+ {id:'benefits',name:'福利羊毛',action:'benefits',x:1590,y:295,w:580,h:430,labelX:1887,labelY:480},
+ {id:'resources',name:'资源荟萃',action:'resources',x:2210,y:235,w:570,h:490,labelX:2520,labelY:517}
 ].map(Object.freeze));
 export function getSceneBuilding(x,y){
  if(!Number.isFinite(x)||!Number.isFinite(y))return null;
@@ -134,7 +136,7 @@ function communityActors(state,time,reduced,marked,staff){
 }
 // All coordinates are the actual pixel-aligned canvas origins. markerX/markerY
 // locate the DOM control above that same character; no second clock is needed.
-export function getSceneActors(state,time=0,reduced=false){
+export function getSceneActors(state,time=0,reduced=false,player=null){
  reduced=reduced||state.gameOver;
  const now=Number.isFinite(time)?time:0,marked=markedActors(state,now,reduced);
  const level=communityProgress(state).level;
@@ -152,7 +154,13 @@ export function getSceneActors(state,time=0,reduced=false){
    return {id:`staff:${building}:${i}`,role:'staff',building,lead:i===0,homeX,x:homeX+motion.offset,y:hosting?690+i%2*26:700+i%2*20,style:4+i,...motion};
   });
  });
- return [...communityActors(state,now,reduced,marked,staff),{id:'host',role:'host',x:772,y:748,style:0,patron:false,facing:0,moving:false},...marked,...staff,...residents];
+ const host={id:'host',role:'host',x:772,y:748,style:0,patron:false,facing:0,moving:false};
+ const people=communityActors(state,now,reduced,marked,staff);
+ if(!player)return [...people,host,...marked,...staff,...residents];
+ // The playable host must stay visible when crossing a busy lane. Interactive
+ // event and resident controls remain above the sprite on their own DOM layer.
+ Object.assign(host,player);
+ return [...people,...marked,...staff,...residents,host];
 }
 export function getCommunityActors(state,time=0,reduced=false){
  return getSceneActors(state,time,reduced).filter(actor=>actor.role==='member');
@@ -165,31 +173,6 @@ const SHIRT_PALETTE=Object.freeze(['#e6ac32','#3d86b8','#c4627b','#689975','#8f7
 const SHIRT_SHADE=Object.freeze(['#c98c24','#2c6794','#9e4860','#4d7a5a','#6e588f','#b65836','#3a787b','#a66a2e','#5d7193','#914e46']);
 const SKIN_PALETTE=Object.freeze(['#edc196','#f4d4b4','#d4a279']);
 const HAIR_PALETTE=Object.freeze(['#292e36','#654532','#423830','#b3674c','#364352']);
-
-// A single, source-resolution backdrop for both rendering paths. Limit sharpening
-// to small luminance changes so window frames stay crisp without colour fringes.
-function prepareStreet(source){
- const layer=document.createElement('canvas');
- const w=layer.width=source.width,h=layer.height=source.height;
- const g=layer.getContext('2d',{willReadFrequently:true});
- if(!g)return null;
- g.drawImage(source,0,0);
- const pixels=g.getImageData(0,0,w,h),data=pixels.data;
- const luma=new Uint8Array(w*h);
- for(let i=0,j=0;i<luma.length;i++,j+=4){
-  luma[i]=(77*data[j]+150*data[j+1]+29*data[j+2])>>8;
- }
- for(let y=1;y<h-1;y++){
-  for(let i=y*w+1,end=i+w-2;i<end;i++){
-   const edge=luma[i]-(luma[i-1]+luma[i+1]+luma[i-w]+luma[i+w])*.25;
-   const gain=Math.max(-16,Math.min(16,edge*.88))+(luma[i]-128)*.055;
-   const j=i*4;
-   data[j]+=gain;data[j+1]+=gain;data[j+2]+=gain;
-  }
- }
- g.putImageData(pixels,0,0);
- return layer;
-}
 
 // Decode the same warm-window and cool-LED channels once for the Canvas path.
 // Keep each zone separate so a closed building doesn't glow through its scaffolding.
@@ -303,78 +286,54 @@ function buildLightingFrame(s,atmosphere,dayFraction,t,reduced){
  };
 }
 
-export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/community-sharing-day-v2.png',getGuestNames=()=>[],museumUrl='assets/badge-museum.png',getAtmosphere=null,options={}){
- const ctx=canvas.getContext('2d');canvas.width=WORLD_WIDTH;canvas.height=WORLD_HEIGHT;ctx.imageSmoothingEnabled=false;
- const media=matchMedia('(prefers-reduced-motion: reduce)');let reduced=media.matches,running=true,raf=0,last=0;
- const museum=SCENE_BUILDINGS.find(building=>building.id==='museum');
- const getDayFraction=typeof options?.getDayFraction==='function'?options.getDayFraction:null;
- const getViewCenter=typeof options?.getViewCenter==='function'?options.getViewCenter:null;
- const maskUrl=options?.maskUrl??'assets/scene-light-mask.png';
- const geomUrl=options?.geomUrl??'assets/scene-geom-mask.png';
- const foregroundUrl=options?.foregroundUrl??'assets/scene-foreground.png';
- let viewCenterX=DEFAULT_SCENE_CENTER/WORLD_WIDTH;
- let lastLighting=null,lastLightTime=-Infinity,backdrop=null,lightMap=null,assetsDirty=false;
- let fanAngle=0,lastFanTime=0;
- function refreshArt(){
-  if(!running)return;
-  if(hudCtx&&!reduced)assetsDirty=true;
-  else draw(reduced?0:performance.now());
- }
+const rect=(targetCtx,x,y,w,h,c)=>{targetCtx.fillStyle=c;targetCtx.fillRect(Math.round(x),Math.round(y),w,h);};
 
- // Separate street and sprite layers so both hardware and Canvas renderers can reuse the backdrop.
- const glRenderer=createWorldGL(canvas,{
-  width:WORLD_WIDTH,
-  height:WORLD_HEIGHT,
-  maskUrl,
-  geomUrl,
-  foregroundUrl,
-  onReady:refreshArt,
- });
- let hudCanvas=null,hudCtx=null;
- if(typeof document!=='undefined'&&canvas.parentElement&&canvas.after){
-  hudCanvas=document.createElement('canvas');
-  hudCanvas.className='world-hud';
-  hudCanvas.setAttribute('aria-hidden','true');
-  hudCanvas.width=WORLD_WIDTH;hudCanvas.height=WORLD_HEIGHT;
-  hudCtx=hudCanvas.getContext('2d');
-  if(hudCtx){hudCtx.imageSmoothingEnabled=false;(glRenderer?.canvas??canvas).after(hudCanvas);}
-  else hudCanvas=null;
+function playerAccessories(r, avatar, look, hy, color, shade) {
+ const p=(x,y,w,h,c)=>r(x,y+hy,w,h,c);
+ if(avatar.hat===0){
+  p(-4,-11,24,3,'#9b5b21');p(0,-15,15,5,'#efbb4d');p(3,-16,8,2,'#f7d374');
+  p(-2,-11,19,1,'#ffde84');p(6,-14,3,2,'#28282a');p(6,-12,3,1,'#fff9ed');
+ }else if(avatar.hat===1){
+  p(-2,-14,19,6,shade);p(1,-16,13,6,color);p(6,-17,3,1,shade);
+  p(1,-10,14,2,'#fff2c7');p(look<0?-6:4,-9,17,2,shade);p(7,-14,2,3,'#ffe9b7');
+ }else if(avatar.hat===2){
+  p(5,-19,5,4,'#ffefd0');p(2,-16,12,3,color);p(-1,-14,17,6,color);
+  for(let x=1;x<16;x+=4)p(x,-13,1,4,shade);
+  p(-3,-10,21,4,shade);p(-2,-10,19,1,'#ffffff55');p(12,-9,3,2,'#ffe4a8');
+ }else if(avatar.hat===3){
+  p(4,-17,2,3,'#522b35');p(0,-15,13,3,'#d55548');p(-4,-13,20,4,'#b93f3f');
+  p(-5,-12,4,2,'#b93f3f');p(-2,-10,19,2,'#6e3336');p(-1,-13,7,1,'#f58b62');
+  p(12,-12,2,2,'#ffe7a0');
  }
+ if(avatar.glasses){
+  for(const x of [1+look,9+look]){
+   p(x,-4,7,1,'#312a34');p(x,2,7,1,'#312a34');
+   p(x,-3,1,5,'#312a34');p(x+6,-3,1,5,'#312a34');p(x+4,-3,2,1,'#fff9da');
+  }
+  p(7+look,-2,3,1,'#312a34');
+ }
+}
 
- function loadSprite(url){
-  if(typeof Image==='undefined')return null;
-  const image=new Image();
-  image.onload=()=>{
-   if(!running)return;
-   // Keep one texel per source pixel. Logical coordinates for actors and hit tests stay fixed.
-   if(image===bg&&image.naturalWidth&&image.naturalHeight){
-    canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
-    ctx.setTransform(canvas.width/WORLD_WIDTH,0,0,canvas.height/WORLD_HEIGHT,0,0);
-    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
-   }
-   refreshArt();
-  };
-  image.src=url;
-  return image;
- }
- const bg=loadSprite(sceneUrl),museumImage=loadSprite(museumUrl);
- if(!glRenderer&&hudCtx&&maskUrl){
-  const map=new Image();
-  map.onload=()=>{if(running){lightMap=canvasLights(map);refreshArt();}};
-  map.src=maskUrl;
- }
- const rect=(targetCtx,x,y,w,h,c)=>{targetCtx.fillStyle=c;targetCtx.fillRect(Math.round(x),Math.round(y),w,h);};
- const r=(x,y,w,h,c)=>rect(ctx,x,y,w,h,c);
+export function drawAvatarPreview(canvas,avatar){
+ canvas.width=108;canvas.height=144;
+ const ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ ctx.imageSmoothingEnabled=false;
+ person(ctx,{id:'host',role:'host',style:0,x:30,y:60,avatar:normalizeAvatar(avatar)},0,
+  {dayTime:.34,nightStrength:0,weather:'clear'},true);
+}
 
- function person(ctx,actor,t,lighting,still){
+function person(ctx,actor,t,lighting,still){
   const {dayTime,nightStrength,weather}=lighting;
   const r=(x,y,w,h,c)=>rect(ctx,x,y,w,h,c);
   const {x,y,style:i,patron=false,trouble=false,facing=0,moving=false,role='member',residentId=null}=actor;
   const isHost=role==='host';
-  const c=trouble?'#52616b':isHost?'#e89a2c':SHIRT_PALETTE[i%SHIRT_PALETTE.length];
-  const cShade=trouble?'#3b474f':isHost?'#c4781c':SHIRT_SHADE[i%SHIRT_SHADE.length];
-  const skin=SKIN_PALETTE[i%SKIN_PALETTE.length];
-  const hair=HAIR_PALETTE[i%HAIR_PALETTE.length];
+  const avatar=isHost?(actor.avatar??DEFAULT_AVATAR):null;
+  const shirt=avatar&&AVATAR_OPTIONS.shirt[avatar.shirt];
+  const c=trouble?'#52616b':shirt?.color??SHIRT_PALETTE[i%SHIRT_PALETTE.length];
+  const cShade=trouble?'#3b474f':shirt?.shade??SHIRT_SHADE[i%SHIRT_SHADE.length];
+  const skin=avatar?AVATAR_OPTIONS.skin[avatar.skin].color:SKIN_PALETTE[i%SKIN_PALETTE.length];
+  const hair=avatar?AVATAR_OPTIONS.hair[avatar.hair].color:HAIR_PALETTE[i%HAIR_PALETTE.length];
 
   const local=t+actorHash(actor.id)%9200;
   const stride=actor.stride||0, swing=Math.round(2*stride);
@@ -444,6 +403,13 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
 
   // Head & hair (gentle breathing offset when standing)
   const hy=dy+breathe;
+  if(avatar?.style===2){
+   r(-4,-6+hy,5,16,hair);r(14,-6+hy,5,16,hair);
+   r(-3,6+hy,1,3,'#ffffff2e');r(17,5+hy,1,4,'#ffffff2e');
+  }else if(avatar?.style===3){
+   r(-6,-13+hy,7,7,hair);r(-5,-14+hy,5,9,hair);
+   r(-5,-12+hy,4,1,'#ffffff40');r(-3,-7+hy,3,2,c);
+  }
   r(-2,-9+hy,19,15,hair);
   r(0,-6+hy,15,12,skin);
   r(-2,-11+hy,18,5,hair);
@@ -451,6 +417,14 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   r(14,-6+hy,4,5,hair);
   if(i%3===1){r(-2,-6+hy,5,3,hair);r(2,-6+hy,4,1,hair);}
   if(i%3===2){r(10,-6+hy,5,2,hair);r(13,-5+hy,3,3,hair);}
+  if(avatar?.style===1){
+   r(-1,-6+hy,10,2,hair);r(0,-4+hy,5,1,hair);r(12,-6+hy,4,2,hair);
+   r(1,-7+hy,6,1,'#ffffff33');
+  }else if(avatar?.style===2){
+   r(0,-6+hy,15,2,hair);r(1,-5+hy,2,2,hair);r(6,-5+hy,3,2,hair);
+  }else if(avatar?.style===3){
+   r(-2,-7+hy,5,3,hair);r(13,-7+hy,4,3,hair);r(-5,-4+hy,2,3,c);
+  }
   r(0,-10+hy,9,1,'#ffffff24');
 
   // Facial features shift 1px with walking/facing direction + occasional blink
@@ -458,16 +432,15 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   r(3+look,eyeY,2,eyeH,'#2c2a2c');
   r(11+look,eyeY,2,eyeH,'#2c2a2c');
   if(!blink){r(3+look,-2+hy,1,1,'#ffffff88');r(11+look,-2+hy,1,1,'#ffffff88');}
-  r(7+look,3+hy,3,1,'#9d5c50');
+  r(7+look,3+hy,3,1,avatar?.skin>=3?'#5c3030':'#9d5c50');
   if(wave){r(6,2+hy,1,1,'#9d5c50');r(10,2+hy,1,1,'#9d5c50');}
-  r(2+look,1+hy,3,2,'#e6a18b');
-  r(12+look,1+hy,2,2,'#e6a18b');
+  const blush=avatar?'#ee79625e':'#e6a18b';
+  r(2+look,1+hy,3,2,blush);
+  r(12+look,1+hy,2,2,blush);
 
   // Accessories & identity touches
   if(isHost){
-   // Stationmaster golden cap with Linux.do badge pin
-   r(-4,-11+hy,24,3,'#b97c21');r(0,-15+hy,15,5,'#efbb4d');r(3,-16+hy,8,2,'#f7d374');
-   r(6,-13+hy,3,2,'#28282a');r(6,-11+hy,3,1,'#fff9ed');
+   playerAccessories(r,avatar,look,hy,c,cShade);
   }else if(actor.lead){
    r(-2,-13+hy,19,4,'#f5e4b9');r(-3,-10+hy,22,2,actor.building==='resources'?'#2c6965':'#924b35');
    r(6,-12+hy,3,3,'#ecaa40');
@@ -493,6 +466,70 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   ctx.restore();
  }
 
+export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/community-sharing-day-v3.png',getGuestNames=()=>[],museumUrl='assets/badge-museum.png',getAtmosphere=null,options={}){
+ const ctx=canvas.getContext('2d');canvas.width=WORLD_WIDTH;canvas.height=WORLD_HEIGHT;ctx.imageSmoothingEnabled=false;
+ const media=matchMedia('(prefers-reduced-motion: reduce)');let reduced=media.matches,running=true,raf=0,last=0;
+ const museum=SCENE_BUILDINGS.find(building=>building.id==='museum');
+ const getDayFraction=typeof options?.getDayFraction==='function'?options.getDayFraction:null;
+ const getViewCenter=typeof options?.getViewCenter==='function'?options.getViewCenter:null;
+ const maskUrl=options?.maskUrl??'assets/scene-light-mask.png';
+ const geomUrl=options?.geomUrl??'assets/scene-geom-mask.png';
+ const foregroundUrl=options?.foregroundUrl??'assets/scene-foreground.png';
+ let viewCenterX=DEFAULT_SCENE_CENTER/WORLD_WIDTH;
+ let lastLighting=null,lastLightTime=-Infinity,backdrop=null,lightMap=null,assetsDirty=false;
+ let fanAngle=0,lastFanTime=0;
+ function refreshArt(){
+  if(!running)return;
+  if(hudCtx&&!reduced)assetsDirty=true;
+  else draw(reduced?0:performance.now());
+ }
+
+ // Separate street and sprite layers so both hardware and Canvas renderers can reuse the backdrop.
+ const glRenderer=createWorldGL(canvas,{
+  width:WORLD_WIDTH,
+  height:WORLD_HEIGHT,
+  maskUrl,
+  geomUrl,
+  foregroundUrl,
+  onReady:refreshArt,
+ });
+ let hudCanvas=null,hudCtx=null;
+ if(typeof document!=='undefined'&&canvas.parentElement&&canvas.after){
+  hudCanvas=document.createElement('canvas');
+  hudCanvas.className='world-hud';
+  hudCanvas.setAttribute('aria-hidden','true');
+  hudCanvas.width=WORLD_WIDTH;hudCanvas.height=WORLD_HEIGHT;
+  hudCtx=hudCanvas.getContext('2d');
+  if(hudCtx){hudCtx.imageSmoothingEnabled=false;(glRenderer?.canvas??canvas).after(hudCanvas);}
+  else hudCanvas=null;
+ }
+
+ function loadSprite(url){
+  if(typeof Image==='undefined')return null;
+  const image=new Image();
+  image.onload=()=>{
+   if(!running)return;
+   // Keep one texel per source pixel. Logical coordinates for actors and hit tests stay fixed.
+   if(image===bg&&image.naturalWidth&&image.naturalHeight){
+    canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    ctx.setTransform(canvas.width/WORLD_WIDTH,0,0,canvas.height/WORLD_HEIGHT,0,0);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+   }
+   refreshArt();
+  };
+  image.src=url;
+  return image;
+ }
+ const bg=loadSprite(sceneUrl),museumImage=loadSprite(museumUrl);
+ const geometry=glRenderer?.geometry??(hudCtx&&geomUrl?loadSprite(geomUrl):null);
+ if(geometry)geometry.onerror=refreshArt;
+ if(!glRenderer&&hudCtx&&maskUrl){
+  const map=new Image();
+  map.onload=()=>{if(running){lightMap=canvasLights(map);refreshArt();}};
+  map.src=maskUrl;
+ }
+ const r=(x,y,w,h,c)=>rect(ctx,x,y,w,h,c);
+
  function constructionFence(center){
   // Three timber barricades sit on the paving, leaving the actual roofline and shopfront visible.
   for(const offset of [-158,0,158]){
@@ -514,16 +551,21 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   }
  }
 
+ function paintMuseum(target){
+  if(museumImage?.naturalWidth)target.drawImage(museumImage,museum.x,museum.y,museum.w,museum.h);
+ }
  function paintStreet(s,t,atmosphere){
+  if(!backdrop&&hudCtx&&bg?.complete&&bg.naturalWidth===canvas.width&&museumImage?.complete&&(!geometry||geometry.complete)){
+   backdrop=prepareStreet(bg,geometry,g=>{
+    g.scale(canvas.width/WORLD_WIDTH,canvas.height/WORLD_HEIGHT);
+    paintMuseum(g);
+   });
+  }
   if(backdrop)ctx.drawImage(backdrop,0,0,WORLD_WIDTH,WORLD_HEIGHT);
   else{
    if(bg?.complete&&bg.naturalWidth)ctx.drawImage(bg,0,0,WORLD_WIDTH,WORLD_HEIGHT);
    else r(0,0,WORLD_WIDTH,WORLD_HEIGHT,'#90c9ed');
-   if(museumImage?.complete&&museumImage.naturalWidth)ctx.drawImage(museumImage,museum.x,museum.y,museum.w,museum.h);
-   if(hudCtx&&bg?.complete&&bg.naturalWidth===canvas.width&&museumImage?.complete){
-    backdrop=prepareStreet(canvas);
-    if(backdrop)ctx.drawImage(backdrop,0,0,WORLD_WIDTH,WORLD_HEIGHT);
-   }
+   paintMuseum(ctx);
   }
   const level=communityProgress(s).level;
   for(const building of SCENE_BUILDINGS.filter(b=>['benefits','resources'].includes(b.id))){
@@ -760,12 +802,14 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
    const guests=getGuestNames();
    if(!guests.length||s.gameOver)return;
    const walkers=actors.filter(actor=>actor.role==='member').sort((a,b)=>a.x-b.x);
+   const player=actors.find(actor=>actor.avatar);
    const count=Math.min(3,walkers.length,guests.length),phase=s.day*3+s.timeSlot;
    targetCtx.save();targetCtx.font='600 16px system-ui';targetCtx.textAlign='center';targetCtx.textBaseline='middle';
    for(let i=0;i<count;i++){
     const walker=walkers[Math.floor(i*walkers.length/count)];
     const name=guests[(phase+i)%guests.length];
     const width=Math.min(184,Math.ceil(targetCtx.measureText(name).width)+18);
+    if(player&&Math.abs(player.x-walker.x)<width/2+85)continue;
     const x=Math.max(width/2,Math.min(WORLD_WIDTH-width/2,walker.x+21)),y=walker.y-79;
     rect(targetCtx,x-width/2,y,width,24,'#69583f');rect(targetCtx,x-width/2+2,y+2,width-4,20,'#fff1cd');
     targetCtx.fillStyle='#614b2e';targetCtx.fillText(name,x,y+12,width-12);
@@ -847,10 +891,24 @@ export function createWorld(canvas,getState,onBuilding,onFrame,sceneUrl='assets/
   if(bg?.complete&&bg.naturalWidth)drawStreetMotion(target,lighting,t);
   if(s.life?.projects&&!s.gameOver)animateActivities(target,s.life.projects,s.day,reduced?0:t);
   drawGroundWeather(target,atmosphere.weather,t);
-  const actors=getSceneActors(s,t,reduced);
+  const player=options?.getPlayer?.(t,reduced);
+  if(player?.target){
+   const x=player.target.x+24,y=player.target.y+67;
+   for(const side of [-1,1]){
+    rect(target,x+side*15-4,y-3,8,6,'#874521');
+    rect(target,x+side*15-3,y-3,6,4,'#ffda78');
+    rect(target,x-8,y+side*6,16,3,'#fff7c0');
+   }
+  }
+  const actors=getSceneActors(s,t,reduced,player);
   for(const actor of actors){
+   // Keep the player readable where paths cross. Markers stay interactive.
+   const gap=player&&actor.role!=='host'?Math.abs(actor.x-player.x):76;
+   if(gap<=46)continue;
+   if(gap<76){target.save();target.globalAlpha=(gap-46)/30;}
    person(target,actor,t,lighting,reduced||s.gameOver);
    if(actor.mentor){rect(target,actor.x+16,actor.y-56,10,20,'#e9bc56');rect(target,actor.x+11,actor.y-51,20,10,'#f6d886');}
+   if(gap<76)target.restore();
   }
   if(hudCtx&&(lighting.nightStrength>0||s.gameOver&&lit)){
    // Cool the sprites at dusk without applying the building normal map to faces.
